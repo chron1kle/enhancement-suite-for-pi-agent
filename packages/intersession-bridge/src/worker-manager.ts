@@ -181,6 +181,7 @@ import {
 } from "./topology.ts";
 import { formatStatusTimestamp, type WorkerPanelEntry } from "./tui-panel.ts";
 import { parseAskUserTitle } from "./worker-tools.ts";
+import { getMessages } from "./i18n/index.ts";
 import type {
   AdvisorySteerResult,
   ClassifiedError,
@@ -573,8 +574,9 @@ export interface ManagerOptions {
   parentSessionFile?: string;
 }
 
-const SOFT_STOP_DIRECTIVE =
-  "[STOP REQUESTED] 请立即优雅收束当前步骤并暂停推进：停止发起新的工具调用，保留现场状态，简明汇报已完成进度、未完成项与当前停留位置，然后安静等待后续指示（不要自行续跑或启动新任务）。";
+function getSoftStopDirective(): string {
+  return getMessages().worker.softStopDirective;
+}
 
 export interface StopRequestResult {
   mode: StoppedWaitingMode;
@@ -1229,36 +1231,38 @@ function formatContextGuidanceBlock(
   payload: ContextGuidancePayload,
 ): string | undefined {
   const parts: string[] = [];
-  if (payload.disposable?.trim()) parts.push(`- 可丢弃/可折叠线索：${payload.disposable.trim()}`);
-  if (payload.retain?.trim()) parts.push(`- 建议保留关键信息：${payload.retain.trim()}`);
-  if (payload.note?.trim()) parts.push(`- 补充建议：${payload.note.trim()}`);
+  const m = getMessages().worker.contextGuidance;
+  if (payload.disposable?.trim()) parts.push(m.disposable(payload.disposable.trim()));
+  if (payload.retain?.trim()) parts.push(m.retain(payload.retain.trim()));
+  if (payload.note?.trim()) parts.push(m.note(payload.note.trim()));
   if (parts.length === 0) return undefined;
   return [
     `[Advisory Context Guidance from ${caller}]`,
-    "（非强制柔性建议，充分尊重你在现场的自主裁决权）",
+    m.disclaimer,
     ...parts,
   ].join("\n");
 }
 
 function buildTaskPrompt(task: TaskRecord): string {
+  const m = getMessages().worker.taskPrompt;
   const lines = [
     `[Task #${task.taskId}] ${task.spec.goal}`,
     "",
-    `- 任务目标：${task.spec.goal}`,
-    `- 范围与上下文：${task.spec.scope ?? "未显式指定，按最小必要范围执行"}`,
-    `- 禁止事项：${task.spec.constraints?.length ? task.spec.constraints.join("；") : "无"}`,
-    `- 验收标准：${task.spec.acceptance.join("；")}`,
+    m.goal(task.spec.goal),
+    m.scope(task.spec.scope ?? m.noScope),
+    m.constraints(task.spec.constraints?.length ? task.spec.constraints.join("；") : m.noConstraints),
+    m.acceptance(task.spec.acceptance.join("；")),
   ];
 
   if (task.spec.taskKind) {
-    lines.splice(2, 0, `- 任务边界类型：${task.spec.taskKind}`);
+    lines.splice(2, 0, m.taskKind(task.spec.taskKind));
   }
   if (task.spec.unitRationale?.trim()) {
-    lines.splice(task.spec.taskKind ? 3 : 2, 0, `- 不可再分理由（信息闭包 + 验收闭包）：${task.spec.unitRationale.trim()}`);
+    lines.splice(task.spec.taskKind ? 3 : 2, 0, m.unitRationale(task.spec.unitRationale.trim()));
   }
 
   if (task.spec.artifactPath) {
-    lines.push(`- 产物落盘：${task.spec.artifactPath}`);
+    lines.push(m.artifactPath(task.spec.artifactPath));
   }
 
   if (task.spec.contextGuidance) {
@@ -1269,10 +1273,7 @@ function buildTaskPrompt(task: TaskRecord): string {
     }
   }
 
-  lines.push(
-    "- 工作方式：充分理解需求后直接推进实现与验证；遇到真实歧义或破坏性操作时才停下来确认。",
-    "- 最终回复：用自然语言清楚给出结论、改动路径、验证命令与真实结果、潜在风险；不要输出任何协议标记或机器汇报格式。",
-  );
+  lines.push(m.workStyle, m.finalReply);
 
   return lines.join("\n");
 }
@@ -2512,9 +2513,9 @@ export class WorkerManager {
       const state = await this.getAdapterState(workerName).catch(() => undefined);
       try {
         if (state?.isStreaming) {
-          await adapter.steer(SOFT_STOP_DIRECTIVE);
+          await adapter.steer(getSoftStopDirective());
         } else {
-          await adapter.followUp(SOFT_STOP_DIRECTIVE);
+          await adapter.followUp(getSoftStopDirective());
         }
       } catch {
         // Overlay remains active; do not abort or crash on transient delivery failure.
@@ -5355,11 +5356,12 @@ export class WorkerManager {
       ...(payload.note !== undefined ? { note: payload.note } : {}),
     });
     const advisoryLines = advisory ? advisory.split("\n").slice(1) : [];
+    const m = getMessages().worker.housekeeping;
     return [
       `[Housekeeping Context Guidance from ${caller}]`,
-      "本次为 t1 结单内务整备（静默整备）：按需整理上下文，不要向父级发业务汇报或重复汇报。",
+      m.intro,
       ...advisoryLines,
-      "完成后请安静结束本轮回到 idle 等待态，不要继续执行旧业务动作。",
+      m.outro,
     ].join("\n");
   }
 
@@ -6080,22 +6082,22 @@ export class WorkerManager {
     if (source === "ask_user" && activeTaskId && /^\[split_challenge\]/i.test(questionText)) {
       const rounds = this.splitChallengeRoundsByTask.get(activeTaskId) ?? 0;
       if (rounds >= 1) {
-        const rejection =
-          "[SPLIT_CHALLENGE] 单任务拆单质疑上限 1 轮已用尽。请遵循父层终裁，基于当前上下文直接推进，勿再发起拆单质疑。";
+        const m = getMessages().worker.splitChallenge;
+        const rejection = m.rejection;
         const adapter = this.adapters.get(worker);
         void Promise.resolve(adapter?.respondToUi(requestId, { value: rejection })).catch(() => {
           // Best-effort direct rejection; never block the worker scheduler.
         });
         this.live.appendNotice(
           worker,
-          `⛔ [SPLIT_CHALLENGE] 单任务拆单质疑上限 1 轮已用尽，内核已直接驳回`,
+          m.notice,
           { taskId: activeTaskId, activity: "split_challenge_limit_reached" },
         );
         this.notifyUiChange(true);
         void Promise.resolve(
           this.notifyParent(
             worker,
-            `[SPLIT_CHALLENGE] 任务 #${activeTaskId} 的第 ${rounds + 1} 轮拆单质疑已由内核驳回（单任务上限 1 轮）；请遵循终裁直接推进。`,
+            m.parentNotice(activeTaskId, rounds + 1),
             "ask",
           ),
         ).catch(() => {

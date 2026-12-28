@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { getMessages } from "./i18n/index.ts";
 
 /**
  * M9.7/M10 modular System Prompt composer for every delegation role.
@@ -247,18 +248,20 @@ function collectRoleOverlays(
 
 function formatThinkingMap(map?: Readonly<Record<string, string>>): string | undefined {
   if (!map) return undefined;
+  const sep = getMessages().promptComposer.listSep;
   const entries = Object.entries(map)
     .filter(([k, v]) => k.trim().length > 0 && typeof v === "string" && v.trim().length > 0)
     .sort(([a], [b]) => a.localeCompare(b));
   if (entries.length === 0) return undefined;
-  return entries.map(([k, v]) => `\`${k}\`=${v}`).join("、");
+  return entries.map(([k, v]) => `\`${k}\`=${v}`).join(sep);
 }
 
 function formatDurationMinutes(ms: number | undefined): string {
-  if (typeof ms !== "number" || !Number.isFinite(ms)) return "未配置";
-  if (ms <= 0) return `${ms}ms（已禁用）`;
+  const m = getMessages().promptComposer;
+  if (typeof ms !== "number" || !Number.isFinite(ms)) return m.unconfigured;
+  if (ms <= 0) return m.disabledMs(ms);
   const mins = ms / 60_000;
-  return Number.isInteger(mins) ? `${ms}ms（${mins}m）` : `${ms}ms`;
+  return Number.isInteger(mins) ? m.minutesMs(ms, mins) : `${ms}ms`;
 }
 
 function formatExtraToolSummary(
@@ -267,6 +270,7 @@ function formatExtraToolSummary(
   includeAllProfiles = false,
 ): string | undefined {
   if (!extraToolsByProfile) return undefined;
+  const m = getMessages().promptComposer;
   if (includeAllProfiles) {
     const entries = Object.entries(extraToolsByProfile)
       .sort(([a], [b]) => a.localeCompare(b))
@@ -280,9 +284,9 @@ function formatExtraToolSummary(
   const tools = (extraToolsByProfile[profile] ?? []).filter(
     (t) => typeof t === "string" && t.trim().length > 0,
   );
-  if (tools.length === 0) return "0 个（无增量外部工具）";
-  const preview = tools.slice(0, 20).map((t) => `\`${t}\``).join("、");
-  const tail = tools.length > 20 ? ` 等共 ${tools.length} 个` : `（共 ${tools.length} 个）`;
+  if (tools.length === 0) return m.extraToolsEmpty;
+  const preview = tools.slice(0, 20).map((t) => `\`${t}\``).join(m.listSep);
+  const tail = tools.length > 20 ? m.extraToolsMore(tools.length) : m.extraToolsCount(tools.length);
   return `${preview}${tail}`;
 }
 
@@ -302,66 +306,69 @@ export function renderRuntimeConfigCard(
   const backend = ctx?.backend?.trim().toLowerCase() ?? "";
   if (!profile) return "";
 
+  const m = getMessages().promptComposer;
   const isLeaf = isLeafPromptProfile(profile);
   const isAgyCli = backend === "agy-cli";
-  const lines: string[] = ["## 当前运行配置卡（快照冻结）"];
+  const lines: string[] = [m.cardTitle];
 
   if (isLeaf && isAgyCli) {
     if (card.agyCli?.defaultModel) {
-      lines.push(`- 默认模型：\`${card.agyCli.defaultModel}\``);
+      lines.push(`- ${m.defaultModel}${m.colon}\`${card.agyCli.defaultModel}\``);
     }
     if (card.agyCli?.defaultThinkingLevel) {
-      lines.push(`- 默认思考档位：\`${card.agyCli.defaultThinkingLevel}\``);
+      lines.push(`- ${m.defaultThinking}${m.colon}\`${card.agyCli.defaultThinkingLevel}\``);
     }
     if (card.agyCli?.probeIntervalMs || card.agyCli?.maxZeroActivityMs) {
       lines.push(
-        `- 活性采样：间隔 ${formatDurationMinutes(card.agyCli.probeIntervalMs)}，零增量上限 ${formatDurationMinutes(card.agyCli.maxZeroActivityMs)}`,
+        `- ${m.activityProbe}${m.colon}${m.probeInterval(formatDurationMinutes(card.agyCli.probeIntervalMs))}${m.listSep}${m.zeroActivityLimit(formatDurationMinutes(card.agyCli.maxZeroActivityMs))}`,
       );
     }
     // Defense-in-depth: never render any mcp__* external tool names into agy-cli leaf cards,
     // regardless of whether the caller pre-filtered ctx.tools.
-    lines.push("- 外部扩展工具：当前命令行沙箱仅挂载原生工具，不挂载其他后端的增量 MCP 工具。");
+    lines.push(m.agyCliExtraTools);
     return lines.length > 1 ? lines.join("\n") : "";
   }
 
   if (isLeaf) {
-    if (card.primaryModel) lines.push(`- 主力模型：\`${card.primaryModel}\``);
+    if (card.primaryModel) lines.push(`- ${m.primaryModel}${m.colon}\`${card.primaryModel}\``);
     const defaultThinking = formatThinkingMap(card.modelDefaultThinkingLevels);
-    if (defaultThinking) lines.push(`- 默认思考档位：${defaultThinking}`);
+    if (defaultThinking) lines.push(`- ${m.defaultThinking}${m.colon}${defaultThinking}`);
     const maxThinking = formatThinkingMap(card.maxThinkingByModel);
-    if (maxThinking) lines.push(`- 思考档位上限：${maxThinking}`);
+    if (maxThinking) lines.push(`- ${m.maxThinking}${m.colon}${maxThinking}`);
     if (card.heavySlots && card.heavySlots.length > 0) {
       const heavy = card.heavySlots
-        .map(
-          (slot) =>
-            `\`${slot.model}\`（并发上限 ${slot.maxConcurrent ?? 1}，默认 \`${slot.defaultThinkingLevel ?? "max"}\`）`,
+        .map((slot) =>
+          m.heavySlotLeaf(slot.model, slot.maxConcurrent ?? 1, slot.defaultThinkingLevel ?? "max"),
         )
-        .join("；");
-      lines.push(`- 重任专席：${heavy}`);
+        .join(m.clauseSep);
+      lines.push(`- ${m.heavySlots}${m.colon}${heavy}`);
     }
     if (card.rotationPools && card.rotationPools.length > 0) {
       const pools = card.rotationPools
-        .map(
-          (pool) =>
-            `${pool.id} [${pool.models.map((m) => `\`${m}\``).join(", ")}]（合计并发上限 ${pool.maxConcurrent ?? 1}）`,
+        .map((pool) =>
+          m.rotationPoolLeaf(
+            pool.id,
+            pool.models.map((mod) => `\`${mod}\``).join(", "),
+            pool.maxConcurrent ?? 1,
+          ),
         )
-        .join("；");
-      lines.push(`- 轮换池：${pools}`);
+        .join(m.clauseSep);
+      lines.push(`- ${m.rotationPools}${m.colon}${pools}`);
     }
     if (card.fallbackChain && card.fallbackChain.length > 0) {
-      lines.push(`- 回退链：${card.fallbackChain.map((m) => `\`${m}\``).join(" → ")}`);
+      lines.push(`- ${m.fallbackChain}${m.colon}${card.fallbackChain.map((mod) => `\`${mod}\``).join(" → ")}`);
     }
     if (card.freeTierModels && card.freeTierModels.length > 0) {
       lines.push(
-        `- 免费互备池：${card.freeTierModels.map((m) => `\`${m}\``).join("、")}（仅当池内全部冷却、即将跨入付费链尾前挂起上报）`,
+        `- ${m.freeTierPoolLeaf}${m.colon}${card.freeTierModels.map((mod) => `\`${mod}\``).join(m.listSep)}${m.freeTierPoolLeafNote}`,
       );
     }
-    lines.push("- `-web` 约束：叶节点禁止运行 `-web` 模型，显式指定会自动归一化为配对 `-studio`。");
+    lines.push(m.webConstraintLeaf);
     if (card.errorRulesSummary && card.errorRulesSummary.length > 0) {
-      lines.push(`- 错误规则摘要：${card.errorRulesSummary.join("；")}`);
+      lines.push(`- ${m.errorRulesSummary}${m.colon}${card.errorRulesSummary.join(m.clauseSep)}`);
     }
     const leafExtra = formatExtraToolSummary(card.extraToolsByProfile, profile, false);
-    if (leafExtra) lines.push(`- 外部扩展工具：${leafExtra}`);
+    if (leafExtra) lines.push(`- ${m.extraToolsLabel}${m.colon}${leafExtra}`);
     return lines.length > 1 ? lines.join("\n") : "";
   }
 
@@ -369,101 +376,111 @@ export function renderRuntimeConfigCard(
   if (card.maxTotalWorkers !== undefined || card.leafIdleSuspendMs !== undefined) {
     const quotaParts: string[] = [];
     if (card.maxTotalWorkers !== undefined) {
-      quotaParts.push(`在线活跃槽位上限 \`maxTotalWorkers=${card.maxTotalWorkers}\``);
+      quotaParts.push(m.maxTotalWorkersLabel(card.maxTotalWorkers));
     }
     if (card.leafIdleSuspendMs !== undefined) {
-      quotaParts.push(`除常驻（\`resident: true\`）外全节点纯空闲自动休眠 \`leafIdleSuspendMs=${formatDurationMinutes(card.leafIdleSuspendMs)}\``);
+      quotaParts.push(m.leafIdleSuspendLabel(formatDurationMinutes(card.leafIdleSuspendMs)));
     }
-    lines.push(`- 容量与休眠：${quotaParts.join("；")}`);
+    lines.push(`- ${m.capacityAndSuspend}${m.colon}${quotaParts.join(m.clauseSep)}`);
   }
   if (profile === "proxy" && card.defaultBackend) {
-    lines.push(`- 默认后端：\`${card.defaultBackend}\``);
+    lines.push(`- ${m.defaultBackend}${m.colon}\`${card.defaultBackend}\``);
   }
   if (
     (profile === "proxy" || profile === "orchestrator" || profile === "daemon") &&
     card.orchestratorChain &&
     card.orchestratorChain.length > 0
   ) {
-    lines.push(`- 编排链（orchestrator）：${card.orchestratorChain.map((m) => `\`${m}\``).join(" → ")}`);
+    lines.push(`- ${m.orchestratorChain}${m.colon}${card.orchestratorChain.map((mod) => `\`${mod}\``).join(" → ")}`);
   }
   if ((profile === "proxy" || profile === "daemon") && card.daemonChain && card.daemonChain.length > 0) {
-    lines.push(`- 守护独立链（daemon）：${card.daemonChain.map((m) => `\`${m}\``).join(" → ")}`);
+    lines.push(`- ${m.daemonChain}${m.colon}${card.daemonChain.map((mod) => `\`${mod}\``).join(" → ")}`);
   }
-  if (card.primaryModel) lines.push(`- 叶节点主力：\`${card.primaryModel}\``);
+  if (card.primaryModel) lines.push(`- ${m.leafPrimary}${m.colon}\`${card.primaryModel}\``);
   const defaultThinking = formatThinkingMap(card.modelDefaultThinkingLevels);
-  if (defaultThinking) lines.push(`- 模型默认思考档位：${defaultThinking}`);
+  if (defaultThinking) lines.push(`- ${m.modelDefaultThinking}${m.colon}${defaultThinking}`);
   const maxThinking = formatThinkingMap(card.maxThinkingByModel);
-  if (maxThinking) lines.push(`- 模型思考上限：${maxThinking}`);
+  if (maxThinking) lines.push(`- ${m.modelMaxThinking}${m.colon}${maxThinking}`);
   if (card.heavySlots && card.heavySlots.length > 0) {
     const heavy = card.heavySlots
-      .map(
-        (slot) =>
-          `\`${slot.model}\`（并发 ${slot.maxConcurrent ?? 1}，默认 \`${slot.defaultThinkingLevel ?? "max"}\`）`,
+      .map((slot) =>
+        m.heavySlotControl(slot.model, slot.maxConcurrent ?? 1, slot.defaultThinkingLevel ?? "max"),
       )
-      .join("；");
-    lines.push(`- 重任专席：${heavy}`);
+      .join(m.clauseSep);
+    lines.push(`- ${m.heavySlots}${m.colon}${heavy}`);
   }
   if (card.rotationPools && card.rotationPools.length > 0) {
     const pools = card.rotationPools
-      .map(
-        (pool) =>
-          `${pool.id} [${pool.models.map((m) => `\`${m}\``).join(", ")}]（合计并发 ${pool.maxConcurrent ?? 1}）`,
+      .map((pool) =>
+        m.rotationPoolControl(
+          pool.id,
+          pool.models.map((mod) => `\`${mod}\``).join(", "),
+          pool.maxConcurrent ?? 1,
+        ),
       )
-      .join("；");
-    lines.push(`- 轮换池：${pools}`);
+      .join(m.clauseSep);
+    lines.push(`- ${m.rotationPools}${m.colon}${pools}`);
   }
   if (card.overflow?.overflowModels && card.overflow.overflowModels.length > 0) {
     const threshold = card.overflow.primaryOverflowThreshold ?? 3;
     const backends = card.overflow.recommendedBackends?.length
-      ? `，推荐后端 ${card.overflow.recommendedBackends.map((b) => `\`${b}\``).join("/")}`
+      ? m.overflowRecommendedBackends(card.overflow.recommendedBackends.map((b) => `\`${b}\``).join("/"))
       : "";
     lines.push(
-      `- 溢流：主力活跃 > ${threshold} → ${card.overflow.overflowModels.map((m) => `\`${m}\``).join("、")}${backends}`,
+      `- ${m.overflow}${m.colon}${m.overflowLine(threshold, card.overflow.overflowModels.map((mod) => `\`${mod}\``).join(m.listSep), backends)}`,
     );
   }
   if (card.fallbackChain && card.fallbackChain.length > 0) {
-    lines.push(`- 叶节点回退链：${card.fallbackChain.map((m) => `\`${m}\``).join(" → ")}`);
+    lines.push(`- ${m.leafFallbackChain}${m.colon}${card.fallbackChain.map((mod) => `\`${mod}\``).join(" → ")}`);
   }
   if (card.freeTierModels && card.freeTierModels.length > 0) {
-    lines.push(`- 免费互备池（freeTierModels）：${card.freeTierModels.map((m) => `\`${m}\``).join("、")}`);
+    lines.push(
+      `- ${m.freeTierPoolControl}${m.colon}${card.freeTierModels.map((mod) => `\`${mod}\``).join(m.listSep)}`,
+    );
   }
   if (card.webToStudioPairs && Object.keys(card.webToStudioPairs).length > 0) {
     const pairs = Object.entries(card.webToStudioPairs)
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([web, studio]) => `\`${web}\` → \`${studio}\``)
-      .join("；");
+      .join(m.clauseSep);
     const hold = card.progressiveHoldSec?.length
       ? `${card.progressiveHoldSec.join("/")}s`
       : `${card.studioHoldSec ?? 300}s`;
-    lines.push(`- \`-web → -studio\` 退化配对（渐进保持 ${hold}）：${pairs}`);
+    lines.push(`- ${m.webToStudioPairsLabel(hold)}${m.colon}${pairs}`);
   }
   if (card.errorRulesSummary && card.errorRulesSummary.length > 0) {
-    lines.push(`- 生效错误规则：${card.errorRulesSummary.join("；")}`);
+    lines.push(`- ${m.activeErrorRules}${m.colon}${card.errorRulesSummary.join(m.clauseSep)}`);
   }
   if (card.degenerationJudgeModel || card.degenerationJudgeTimeoutMs || card.degenerationMaxReplays) {
     lines.push(
-      `- 语义退化判定（Judge）：模型=${card.degenerationJudgeModel ? `\`${card.degenerationJudgeModel}\`` : "未启用"}，超时=${card.degenerationJudgeTimeoutMs ?? 8000}ms，单任务最大重放=${card.degenerationMaxReplays ?? 2}`,
+      `- ${m.judgeLabel}${m.colon}${m.judgeLine(card.degenerationJudgeModel ? `\`${card.degenerationJudgeModel}\`` : m.judgeDisabled, card.degenerationJudgeTimeoutMs ?? 8000, card.degenerationMaxReplays ?? 2)}`,
     );
   }
   if ((profile === "proxy" || profile === "daemon") && card.daemonConfig) {
     const dParts: string[] = [];
     if (card.daemonConfig.selfProtectModel) {
       dParts.push(
-        `自保=\`${card.daemonConfig.selfProtectModel}\`（\`${card.daemonConfig.selfProtectThinking ?? "high"}\`，阈值 ${card.daemonConfig.selfProtectThreshold ?? 220000}）`,
+        m.daemonSelfProtectPart(
+          card.daemonConfig.selfProtectModel,
+          card.daemonConfig.selfProtectThinking ?? "high",
+          card.daemonConfig.selfProtectThreshold ?? 220000,
+        ),
       );
     }
     if (card.daemonConfig.selfHealFreeFallbackModel) {
-      dParts.push(`daemon 免费回退=\`${card.daemonConfig.selfHealFreeFallbackModel}\``);
+      dParts.push(m.daemonFreeFallbackPart(card.daemonConfig.selfHealFreeFallbackModel));
     }
-    if (dParts.length > 0) lines.push(`- 守护自保参数：${dParts.join("；")}`);
+    if (dParts.length > 0) lines.push(`- ${m.daemonSelfProtectLabel}${m.colon}${dParts.join(m.clauseSep)}`);
   }
   if ((profile === "proxy" || profile === "orchestrator") && card.agyCli) {
     const aParts: string[] = [];
-    if (card.agyCli.defaultModel) aParts.push(`默认=\`${card.agyCli.defaultModel}\``);
-    if (card.agyCli.defaultThinkingLevel) aParts.push(`档位=\`${card.agyCli.defaultThinkingLevel}\``);
-    if (card.agyCli.probeIntervalMs) aParts.push(`探针=${formatDurationMinutes(card.agyCli.probeIntervalMs)}`);
-    if (card.agyCli.maxZeroActivityMs) aParts.push(`零增量=${formatDurationMinutes(card.agyCli.maxZeroActivityMs)}`);
-    if (aParts.length > 0) lines.push(`- \`agy-cli\` 参数：${aParts.join("；")}`);
+    if (card.agyCli.defaultModel) aParts.push(m.agyDefaultPart(card.agyCli.defaultModel));
+    if (card.agyCli.defaultThinkingLevel) aParts.push(m.agyThinkingPart(card.agyCli.defaultThinkingLevel));
+    if (card.agyCli.probeIntervalMs) aParts.push(m.agyProbePart(formatDurationMinutes(card.agyCli.probeIntervalMs)));
+    if (card.agyCli.maxZeroActivityMs) {
+      aParts.push(m.agyZeroActivityPart(formatDurationMinutes(card.agyCli.maxZeroActivityMs)));
+    }
+    if (aParts.length > 0) lines.push(`- ${m.agyCliParamsLabel}${m.colon}${aParts.join(m.clauseSep)}`);
   }
   const extraTools =
     profile === "proxy" || profile === "orchestrator"
@@ -472,8 +489,8 @@ export function renderRuntimeConfigCard(
   if (extraTools) {
     lines.push(
       profile === "proxy" || profile === "orchestrator"
-        ? `- 外部扩展工具数量（extraToolsByProfile）：${extraTools}`
-        : `- 本角色外部扩展工具：${extraTools}`,
+        ? `- ${m.extraToolsAllProfiles}${m.colon}${extraTools}`
+        : `- ${m.extraToolsThisRole}${m.colon}${extraTools}`,
     );
   }
   return lines.length > 1 ? lines.join("\n") : "";

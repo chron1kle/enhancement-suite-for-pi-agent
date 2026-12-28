@@ -4,7 +4,8 @@ Delegation Mode policy package for the Pi Agent Suite: a self-contained policy a
 extension that provides `/axioms`, policy hooks, a resident daemon observer/self-healing runtime,
 a data-driven model scheduling strategy, and a deterministic System Prompt composer. The delegation
 control-plane commands (`/delegation`, `/freeze`, `/unfreeze`, `/stop`, `/hold`) and shortcuts
-(`ctrl+alt+o`, `ctrl+alt+m`, `alt+shift+q`) are exclusively registered by `intersession-bridge`.
+(`ctrl+alt+o`, `ctrl+alt+m`, `alt+shift+q`) are exclusively registered by `intersession-bridge`
+(inside `/delegation model`, `Alt+T` / `Alt+P` / `Alt+R` control thinking level, pin, and force recover).
 
 ## Package layout
 
@@ -138,7 +139,7 @@ With no `modelPolicy`, the strategy degrades to a neutral pass-through with empt
 
 ## `/delegation model` 全局多会话模型调音台
 
-- 顶部横排会话 `Tab` 切换目标会话；`Enter` 即刻应用不关窗（`status=error` 自动 `interrupt+recover`）；`Ctrl+T` 切换 `Auto`/上限钳制思考档位；`Ctrl+P` 切换 Pin；`Ctrl+R` 活跃流强切。
+- 顶部横排会话 `Tab` 切换目标会话；`Enter` 即刻应用不关窗（`status=error` 自动 `interrupt+recover`）；`Alt+T` 切换 `Auto`/上限钳制思考档位；`Alt+P` 切换 Pin；`Alt+R` 活跃流强切。
 - 候选过滤由 `ModePolicy.isModelSelectable` 配置驱动（`agy-cli` 仅放行 `agy/`，非 `agy-cli` 拒绝 `agy/` 并生效动态黑名单，叶节点隐藏配对 `*-web`）。
 
 ## Tests

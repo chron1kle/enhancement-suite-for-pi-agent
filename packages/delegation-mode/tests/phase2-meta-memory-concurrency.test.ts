@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { getBuildLocale, getMessages } from "../src/i18n/index.ts";
 import {AUTONOMOUS_PROMOTION_COOLDOWN_MS, MAX_AXIOMS_RENDERED_CHARS, MAX_OBSERVATIONS, MetaMemoryConflictError, MetaMemoryLockError, MetaMemoryStore, MetaMemoryValidationError, computeRevision, normalizeCaseId, renderPlaybookMarkdown, type CoreAxiom, type UiNotice} from "../src/meta-memory-store.ts";
 import { buildTestPolicy, createTestStrategy, normalizeTestAgyModel, testIsFreeQuotaProtectedModel, TEST_ORCHESTRATOR_CHAIN, TEST_LEAF_CHAIN, TEST_DAEMON_CHAIN, TEST_PRIMARY_MODELS, TEST_BACKUP_MODELS, TEST_LEAF_FALLBACK_MODEL, TEST_AGY_PREFERRED_MODEL, TEST_FREE_QUOTA_MODELS, TEST_EXPLICIT_LIGHT_MODEL, TEST_LEGACY_LIGHT_MODEL, TEST_MODEL_DEFAULT_THINKING_LEVELS, TEST_PROFILE_CHAINS, SIBLING_BRIDGE_ROOT, SIBLING_SELF_COMPACTION_ROOT, SIBLING_ENHANCED_TREE_ROOT, SIBLING_BRANCH_MEMORY_ROOT, SIBLING_PACKAGES_ROOT } from "./generic-fixture.ts";
 
@@ -42,10 +43,13 @@ const TESTS_DIR = dirname(fileURLToPath(import.meta.url));
 const POLICY_DIR = dirname(TESTS_DIR);
 // Static seed fixture resolver: staging excludes the runtime daemon/ directory, so read
 // core-axioms.json / DAEMON-PLAYBOOK.md read-only from the promoted policy dir when present.
+const LOCALIZED_SEED_META_DIR = join(POLICY_DIR, "locales", getBuildLocale(), "daemon", "meta-memory");
 const SEED_META_DIR = process.env.PI_DELEGATION_SEED_META_DIR
-  || (existsSync(join(POLICY_DIR, "daemon", "meta-memory", "core-axioms.json"))
-    ? join(POLICY_DIR, "daemon", "meta-memory")
-    : resolve(POLICY_DIR, "../../../agents/delegation-mode/pi/daemon/meta-memory"));
+  || (existsSync(join(LOCALIZED_SEED_META_DIR, "core-axioms.json"))
+    ? LOCALIZED_SEED_META_DIR
+    : existsSync(join(POLICY_DIR, "daemon", "meta-memory", "core-axioms.json"))
+      ? join(POLICY_DIR, "daemon", "meta-memory")
+      : resolve(POLICY_DIR, "../../../agents/delegation-mode/pi/daemon/meta-memory"));
 const STORE_MODULE_URL = pathToFileURL(join(POLICY_DIR, process.env.PI_SUITE_BUILD_TARGET ?? "dist-dev", "meta-memory-store.js")).href;
 const T = 1_700_800_000_000;
 
@@ -109,19 +113,34 @@ test("META-SEED: E1~E5 core-axioms.json seeded with non-empty antiTrigger and sy
     assert.ok(Array.isArray(axiom.verifiedSessions));
   }
   const byId = new Map(seed.axioms.map((a) => [a.id, a]));
-  assert.match(byId.get("E1")!.antiTrigger, /非受影响协议通道/);
-  assert.match(byId.get("E1")!.antiTrigger, /不含连续三个反引号围栏/);
-  assert.match(byId.get("E2")!.antiTrigger, /非 light-slot/);
-  assert.match(byId.get("E2")!.antiTrigger, /最终答复轮/);
-  assert.match(byId.get("E3")!.antiTrigger, /agy-cli 单发 CLI 节点/);
-  assert.match(byId.get("E3")!.antiTrigger, /daemon 自身上下文/);
-  assert.match(byId.get("E3")!.antiTrigger, /低于 300k/);
-  assert.match(byId.get("E4")!.antiTrigger, /orchestrator \/ daemon/);
-  assert.match(byId.get("E4")!.antiTrigger, /存量 pi-rpc 会话/);
-  assert.match(byId.get("E5")!.antiTrigger, /无隐性退化迹象的通道/);
-  assert.match(byId.get("E5")!.antiTrigger, /agy-cli 节点/);
-  assert.match(byId.get("E5")!.antiTrigger, /HTTP 500 \[Arg\]/);
-  assert.match(byId.get("E5")!.antiTrigger, /低于 180k/);
+  if (getBuildLocale() === "zh") {
+    assert.match(byId.get("E1")!.antiTrigger, /非受影响协议通道/);
+    assert.match(byId.get("E1")!.antiTrigger, /不含连续三个反引号围栏/);
+    assert.match(byId.get("E2")!.antiTrigger, /非 light-slot/);
+    assert.match(byId.get("E2")!.antiTrigger, /最终答复轮/);
+    assert.match(byId.get("E3")!.antiTrigger, /agy-cli 单发 CLI 节点/);
+    assert.match(byId.get("E3")!.antiTrigger, /daemon 自身上下文/);
+    assert.match(byId.get("E3")!.antiTrigger, /低于 300k/);
+    assert.match(byId.get("E4")!.antiTrigger, /orchestrator \/ daemon/);
+    assert.match(byId.get("E4")!.antiTrigger, /存量 pi-rpc 会话/);
+    assert.match(byId.get("E5")!.antiTrigger, /无隐性退化迹象的通道/);
+    assert.match(byId.get("E5")!.antiTrigger, /agy-cli 节点/);
+    assert.match(byId.get("E5")!.antiTrigger, /HTTP 500 \[Arg\]/);
+    assert.match(byId.get("E5")!.antiTrigger, /低于 180k/);
+  } else {
+    assert.match(byId.get("E1")!.antiTrigger, /triple backticks/i);
+    assert.match(byId.get("E2")!.antiTrigger, /light-slot/i);
+    assert.match(byId.get("E2")!.antiTrigger, /final answer/i);
+    assert.match(byId.get("E3")!.antiTrigger, /agy-cli/i);
+    assert.match(byId.get("E3")!.antiTrigger, /daemon/i);
+    assert.match(byId.get("E3")!.antiTrigger, /300k/i);
+    assert.match(byId.get("E4")!.antiTrigger, /orchestrator\/daemon/i);
+    assert.match(byId.get("E4")!.antiTrigger, /pi-rpc/i);
+    assert.match(byId.get("E5")!.antiTrigger, /implicit degeneration/i);
+    assert.match(byId.get("E5")!.antiTrigger, /agy-cli/i);
+    assert.match(byId.get("E5")!.antiTrigger, /HTTP 500 \[Arg\]/i);
+    assert.match(byId.get("E5")!.antiTrigger, /180k/i);
+  }
 
   // Stored revision matches the canonical SHA-256 over the items array.
   assert.equal(seed.revision, computeRevision(seed.axioms));
@@ -239,7 +258,7 @@ test("META-GATES: autonomous promotion needs 2 sessions/3 hits + 15m rate limit;
     assert.notEqual(promoted.revision, beforeRev);
     assert.equal(promoted.revision, computeRevision(store.listAxioms()));
     assert.equal(notices.length, 1);
-    assert.equal(notices[0]!.title, "跨会话公理同步");
+    assert.equal(notices[0]!.title, getMessages().metaMemory.axiomSyncTitle);
     assert.equal(notices[0]!.level, "info");
     assert.equal(notices[0]!.dedupeKey, `axiom-sync:${promoted.revision}`);
     assert.deepEqual(notices[0]!.details, {
@@ -820,7 +839,7 @@ test("META-UI-NOTICE: Tier-1 mutation POSTs /ipc/ui-notice with Bearer token; mi
     assert.equal(call.method, "POST");
     assert.equal(call.url, "/ipc/ui-notice");
     assert.equal(call.authorization, "Bearer test-token-123");
-    assert.equal(call.body.title, "跨会话公理同步");
+    assert.equal(call.body.title, getMessages().metaMemory.axiomSyncTitle);
     assert.equal(call.body.level, "info");
     assert.equal(call.body.dedupeKey, `axiom-sync:${result.revision}`);
     assert.deepEqual(call.body.details, {

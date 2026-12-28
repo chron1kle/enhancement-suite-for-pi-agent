@@ -13,6 +13,70 @@ export const PACKAGES = [
   "delegation-mode",
 ];
 export const META_NAME = ".build-meta.json";
+export const LOCALE_FILE_NAME = "locale.json";
+export const SUPPORTED_LOCALES = ["en", "zh"];
+export const DEFAULT_LOCALE = "en";
+
+/** Resolve locale: --locale=<val> (CLI) > PI_SUITE_LOCALE (env) > "en". Fail-closed on any other value. */
+export function resolveLocale(argv = process.argv.slice(2), env = process.env) {
+  let cliLocale;
+  for (const arg of argv) {
+    if (arg.startsWith("--locale=")) {
+      cliLocale = arg.slice("--locale=".length);
+    }
+  }
+  const raw = cliLocale !== undefined ? cliLocale : env.PI_SUITE_LOCALE;
+  const locale = raw === undefined ? DEFAULT_LOCALE : raw;
+  if (!SUPPORTED_LOCALES.includes(locale)) {
+    throw new Error(
+      `invalid locale ${JSON.stringify(String(locale))}; expected one of ${SUPPORTED_LOCALES.join("|")} ` +
+        `(via --locale=<val> or PI_SUITE_LOCALE)`,
+    );
+  }
+  return locale;
+}
+
+/** Read and validate the `locale` field of a build meta file; fail-closed on missing/invalid values. */
+export function readMetaLocale(metaPath, label = metaPath) {
+  if (!existsSync(metaPath)) {
+    throw new Error(`missing build metadata ${label}: ${metaPath}`);
+  }
+  let meta;
+  try {
+    meta = readJson(metaPath);
+  } catch (err) {
+    throw new Error(`invalid JSON in build metadata ${label}: ${metaPath} (${err.message})`);
+  }
+  const locale = meta?.locale;
+  if (!SUPPORTED_LOCALES.includes(locale)) {
+    throw new Error(
+      `invalid or missing locale in ${label} (${metaPath}): ${JSON.stringify(locale)}; ` +
+        `expected one of ${SUPPORTED_LOCALES.join("|")}`,
+    );
+  }
+  return locale;
+}
+
+/** Assert that every provided [label, metaPath] pair has the same valid locale; return that locale. */
+export function assertUniformMetaLocales(entries, contextLabel) {
+  let expected;
+  const observed = [];
+  for (const [label, metaPath] of entries) {
+    const locale = readMetaLocale(metaPath, label);
+    observed.push(`${label}=${locale}`);
+    if (expected === undefined) expected = locale;
+    else if (locale !== expected) {
+      throw new Error(
+        `locale mismatch detected for ${contextLabel}: ${observed.join(", ")}; ` +
+          `refusing mixed-locale promotion/bundle (rebuild all packages with the same --locale)`,
+      );
+    }
+  }
+  if (expected === undefined) {
+    throw new Error(`no build metadata entries supplied for ${contextLabel}`);
+  }
+  return expected;
+}
 
 /** Return sorted relative POSIX paths of all regular files under `dir`. */
 export function listFiles(dir, base = dir) {

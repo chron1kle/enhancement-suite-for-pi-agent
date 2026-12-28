@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
-import { META_NAME, PACKAGES, PACKAGES_DIR, listFiles, readJson, selectPackagesFromArgv } from "./lib.mjs";
+import { META_NAME, PACKAGES_DIR, assertUniformMetaLocales, listFiles, readJson, selectPackagesFromArgv } from "./lib.mjs";
 
 let seq = 0;
 
@@ -41,7 +41,7 @@ function cleanStale(dist, keepSet) {
   return removed;
 }
 
-function promotePackage(pkg) {
+function promotePackage(pkg, expectedLocale) {
   const pkgDir = join(PACKAGES_DIR, pkg);
   const distDev = join(pkgDir, "dist-dev");
   const dist = join(pkgDir, "dist");
@@ -53,8 +53,13 @@ function promotePackage(pkg) {
   if (meta.stage !== "dist-dev") {
     throw new Error(`cannot promote ${pkg}: unexpected stage ${meta.stage}`);
   }
+  if (meta.locale !== expectedLocale) {
+    throw new Error(
+      `cannot promote ${pkg}: locale ${JSON.stringify(meta.locale)} does not match promotion locale ${JSON.stringify(expectedLocale)}`,
+    );
+  }
 
-  console.log(`[promote] ${pkg}`);
+  console.log(`[promote] ${pkg} (locale=${expectedLocale})`);
   mkdirSync(dist, { recursive: true });
   const devFiles = listFiles(distDev).filter((f) => f !== META_NAME);
   const keepSet = new Set([...devFiles, META_NAME]);
@@ -88,7 +93,12 @@ function promotePackage(pkg) {
   }
 }
 
-for (const pkg of selectPackagesFromArgv()) {
-  promotePackage(pkg);
+const selected = selectPackagesFromArgv();
+const locale = assertUniformMetaLocales(
+  selected.map((pkg) => [pkg, join(PACKAGES_DIR, pkg, "dist-dev", META_NAME)]),
+  "promotion",
+);
+for (const pkg of selected) {
+  promotePackage(pkg, locale);
 }
-console.log("[promote] selected packages OK");
+console.log(`[promote] selected packages OK (locale=${locale})`);

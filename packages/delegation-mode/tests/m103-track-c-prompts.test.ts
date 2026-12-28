@@ -11,6 +11,7 @@ import {
   renderPlaybookMarkdown,
   type CoreAxiom,
 } from "../src/meta-memory-store.ts";
+import { getBuildLocale, getMessages } from "../src/i18n/index.ts";
 import { composeLeafPrompt } from "../src/prompt-composer.ts";
 
 // Isolate host PI_DELEGATION_* / PI_BRIDGE_* env so bare runs without PI_CODING_AGENT_DIR stay hermetic.
@@ -34,6 +35,10 @@ process.once("exit", () => {
 const TESTS_DIR = dirname(fileURLToPath(import.meta.url));
 const POLICY_DIR = dirname(TESTS_DIR);
 const readDoc = (rel: string): string => readFileSync(join(POLICY_DIR, rel), "utf8");
+const readLocalizedDoc = (rel: string): string => {
+  const candidate = join(POLICY_DIR, "locales", getBuildLocale(), rel);
+  return readFileSync(candidate, "utf8");
+};
 
 test("M103-C-1: leaf-pi-rpc-runtime.md & worker.md align M10.3 dual-timepoint, tail light-stub & byte identity", () => {
   const leafBlock = readDoc("prompts/leaf-pi-rpc-runtime.md");
@@ -126,8 +131,9 @@ test("M103-C-2: orchestrator.md, proxy.md, daemon.md & README.md align M10.3 con
 });
 
 test("M103-C-3: core-axioms.json E3/E5 enforce parent-only routing & t1 quiet-idle exception and match DAEMON-PLAYBOOK.md byte-for-byte", () => {
-  const coreRaw = readDoc("daemon/meta-memory/core-axioms.json");
-  const playbookRaw = readDoc("daemon/meta-memory/DAEMON-PLAYBOOK.md");
+  const locale = getBuildLocale();
+  const coreRaw = readLocalizedDoc("daemon/meta-memory/core-axioms.json");
+  const playbookRaw = readLocalizedDoc("daemon/meta-memory/DAEMON-PLAYBOOK.md");
   const parsed = JSON.parse(coreRaw) as { revision: string; axioms: CoreAxiom[] };
 
   assert.equal(parsed.revision, computeRevision(parsed.axioms), "core-axioms.json revision must match computeRevision(axioms)");
@@ -139,10 +145,18 @@ test("M103-C-3: core-axioms.json E3/E5 enforce parent-only routing & t1 quiet-id
   const e5 = parsed.axioms.find((a) => a.id === "E5");
   assert.ok(e3, "E3 axiom must exist");
   assert.ok(e5, "E5 axiom must exist");
-  assert.match(e3!.remediation[0]!, /父节点[\s\S]*rootActor[\s\S]*绝不越级直催叶节点/);
-  assert.match(e3!.remediation[0]!, /context_guidance/);
-  assert.match(e3!.remediation[2]!, /t1 结单内务整备[\s\S]*安静回 idle/);
-  assert.match(e5!.remediation[0]!, /父节点[\s\S]*绝不越级直催叶节点/);
+  if (locale === "zh") {
+    assert.match(e3!.remediation[0]!, /父节点[\s\S]*rootActor[\s\S]*绝不越级直催叶节点/);
+    assert.match(e3!.remediation[0]!, /context_guidance/);
+    assert.match(e3!.remediation[2]!, /t1 结单内务整备[\s\S]*安静回 idle/);
+    assert.match(e5!.remediation[0]!, /父节点[\s\S]*绝不越级直催叶节点/);
+  } else {
+    assert.match(e3!.remediation[0]!, /parent[\s\S]*rootActor[\s\S]*never skipping directly to the leaf/i);
+    assert.match(e3!.remediation[0]!, /context_guidance/);
+    assert.match(e3!.remediation[2]!, /t1 closing housekeeping[\s\S]*quietly to idle/i);
+    assert.match(e5!.remediation[0]!, /parent[\s\S]*never skipping directly to the leaf/i);
+  }
+  assert.ok(getMessages(locale).metaMemory.playbookTitle.length > 0);
 });
 
 test("M103-C-4: role-wide worker overlay without Pi-only bg_* tools keeps (worker, agy-cli) leak-free", () => {

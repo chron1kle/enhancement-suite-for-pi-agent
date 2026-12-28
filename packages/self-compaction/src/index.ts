@@ -1,4 +1,5 @@
 import { randomUUID } from "crypto";
+import { getMessages } from "./i18n/index.ts";
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import {
@@ -193,8 +194,7 @@ export {
 } from "./tool-retention.ts";
 
 const DEFAULT_MAX_COMMIT_ATTEMPTS = 2;
-export const STAGE2_TOOL_GATE_REASON =
-  "Self-compaction Stage 2 is active: only compact_commit is allowed in this step. Call compact_commit with selected ranges (or cancel: true) before invoking any other tool.";
+export const STAGE2_TOOL_GATE_REASON = getMessages().stage2ToolGateReason;
 
 /**
  * Pure mechanism switch: when the environment flag is `1` or `true`
@@ -387,18 +387,19 @@ function formatStatusReport(
     protectedTailSteps,
     ...toolRetention,
   });
+  const msg = getMessages();
   const lines: string[] = [];
 
-  lines.push("Self-Compaction Status:");
-  lines.push(`- Armed (Stage 2 pending): ${armedState ? `yes (remaining attempts: ${armedState.remainingAttempts})` : "no"}`);
-  lines.push(`- Active fold batches on branch: ${analysis.activeBatches.length}`);
-  lines.push(`- Effective folded blocks: ${analysis.effectiveRanges.length}`);
-  lines.push(`- In-place tool stubs: ${analysis.activeStubToolResults.length}`);
+  lines.push(msg.statusHeader);
+  lines.push(msg.statusArmed(Boolean(armedState), armedState?.remainingAttempts ?? 0));
+  lines.push(msg.statusActiveBatches(analysis.activeBatches.length));
+  lines.push(msg.statusEffectiveFolds(analysis.effectiveRanges.length));
+  lines.push(msg.statusInPlaceStubs(analysis.activeStubToolResults.length));
 
   if (analysis.effectiveRanges.length > 0) {
     let totalOriginalTokens = 0;
     let totalSummaryTokens = 0;
-    lines.push("- Folded ranges:");
+    lines.push(msg.statusFoldedRanges);
     for (const r of analysis.effectiveRanges) {
       totalOriginalTokens += r.originalTokens;
       totalSummaryTokens += r.summaryTokens;
@@ -409,7 +410,11 @@ function formatStatusReport(
       );
     }
     lines.push(
-      `- Estimated total tokens saved: ~${Math.max(0, totalOriginalTokens - totalSummaryTokens)} tok (~${totalOriginalTokens} -> ~${totalSummaryTokens} tok)`,
+      msg.statusEstimatedTotalSaved(
+        Math.max(0, totalOriginalTokens - totalSummaryTokens),
+        totalOriginalTokens,
+        totalSummaryTokens,
+      ),
     );
   }
 
@@ -417,27 +422,7 @@ function formatStatusReport(
 }
 
 function formatHelpText(): string {
-  return [
-    "Self-Compaction (/self-compact)",
-    "Inspect or undo selective self-compaction folds recorded on the current branch.",
-    "",
-    "Syntax: /self-compact [status | unfold [last|all|<batchId>] | help]",
-    "  status                      Show active fold batches, in-place tool stubs, and estimated token savings",
-    "  unfold [last]               Undo the most recent fold batch on this branch (default target: last)",
-    "  unfold all                  Undo all active fold batches on this branch",
-    "  unfold <batchId>            Undo a specific fold batch by batchId",
-    "  help, --help, -h            Show this help",
-    "",
-    "Examples:",
-    "  /self-compact status        Inspect active folds and savings",
-    "  /self-compact unfold last   Restore the most recent folded range",
-    "  /self-compact unfold all    Restore every folded range on this branch",
-    "",
-    "Notes:",
-    "  - Safe to run while the model is streaming or the session is read-only secondary; unfold only appends a self-context-unfold entry.",
-    "  - Model tools: compact_prepare (Stage 1), compact_commit (ranges / tail stubs / archiveTasks fast paths).",
-    "  - While Stage 2 is armed, every tool except compact_commit is blocked until commit or cancel.",
-  ].join("\n");
+  return getMessages().helpText;
 }
 
 export function createSelfCompactionExtension(options: SelfCompactionOptions = {}): (pi: ExtensionAPI) => void {
@@ -693,7 +678,7 @@ export function createSelfCompactionExtension(options: SelfCompactionOptions = {
       `[Self-Compaction Brief] batch=${batchId}`,
       `- Archived: ${picked.length} task(s) (${archivedTaskIds}) into ${validation.normalizedRanges.length} structured archive card(s), ${validation.totalOriginalEntries} entries folded`,
       `- Context: ~${beforeContextTokens} -> ~${afterContextTokens} tokens (freed ~${totalSavedTokens} tokens)`,
-      "- Next: archive cards written to self-context-fold (version 2, non-empty ranges, not stubOnly). No compact_prepare or Stage 2 lock was engaged; continue your task or call delegate_task in the same turn. Physical prune strips the archived entries at the next idle boundary.",
+      getMessages().receiptArchiveTasksNext,
     ];
 
     return {
@@ -905,7 +890,7 @@ export function createSelfCompactionExtension(options: SelfCompactionOptions = {
           `- Folded: 0 range(s) (), 0 entries -> 0 summary block(s) + ${fastValidation.normalizedStubs.length} in-place stub(s)`,
           `- Context: ~${beforeContextTokens} -> ~${afterContextTokens} tokens (freed ~${totalSavedTokens} tokens)`,
           isT1Housekeeping
-            ? "- Next: Settlement housekeeping preparation complete (内务整备已完成). Tools were never locked by Stage 2; quietly end this turn and return to idle now. Do NOT continue old business actions or repeat status reports."
+            ? getMessages().receiptHousekeepingFastPath
             : "- Next: Tail tool-result stubs applied without compact_prepare or Stage 2 lock (prefix KV-cache preserved; no thinkingEvaporation written). Continue executing your current task immediately.",
         ];
 
@@ -1094,13 +1079,9 @@ export function createSelfCompactionExtension(options: SelfCompactionOptions = {
       }
 
       if (isT1Housekeeping) {
-        receiptLines.push(
-          "- Next: Settlement housekeeping preparation complete (内务整备已完成). Session Tree Outline unmounted and all tools unlocked; quietly end this turn and return to idle now. Do NOT continue old business actions or repeat status reports.",
-        );
+        receiptLines.push(getMessages().receiptHousekeepingArmed);
       } else {
-        receiptLines.push(
-          `- Next: Session Tree Outline unmounted and all tools unlocked. Continue executing ${goalForNext || "your current task"} immediately.`,
-        );
+        receiptLines.push(getMessages().receiptRegularContinue(goalForNext));
       }
 
       return {

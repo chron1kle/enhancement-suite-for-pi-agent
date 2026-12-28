@@ -37,6 +37,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { getMessages } from "../src/i18n/index.ts";
 import {createAxiomSyncWatcher} from "../src/frontstage-axioms.ts";
 import {MetaMemoryStore} from "../src/meta-memory-store.ts";
 import { buildTestPolicy, createTestStrategy, normalizeTestAgyModel, testIsFreeQuotaProtectedModel, TEST_ORCHESTRATOR_CHAIN, TEST_LEAF_CHAIN, TEST_DAEMON_CHAIN, TEST_PRIMARY_MODELS, TEST_BACKUP_MODELS, TEST_LEAF_FALLBACK_MODEL, TEST_AGY_PREFERRED_MODEL, TEST_FREE_QUOTA_MODELS, TEST_EXPLICIT_LIGHT_MODEL, TEST_LEGACY_LIGHT_MODEL, TEST_MODEL_DEFAULT_THINKING_LEVELS, TEST_PROFILE_CHAINS, SIBLING_BRIDGE_ROOT, SIBLING_SELF_COMPACTION_ROOT, SIBLING_ENHANCED_TREE_ROOT, SIBLING_BRANCH_MEMORY_ROOT, SIBLING_PACKAGES_ROOT, POLICY_EXT_PATH, SIBLING_BRIDGE_ENTRY, SIBLING_SELF_COMPACTION_ENTRY, SIBLING_ENHANCED_TREE_ENTRY, SIBLING_BRANCH_MEMORY_ENTRY } from "./generic-fixture.ts";
@@ -79,7 +80,7 @@ const SELF_COMPACT_WORKTREE =
 
 const EXTENSION_PATHS = [
   SIBLING_BRIDGE_ENTRY,
-  join(STAGING_DIR, "src/index.ts"),
+  POLICY_EXT_PATH,
   SIBLING_ENHANCED_TREE_ENTRY,
   SIBLING_BRANCH_MEMORY_ENTRY,
   SIBLING_SELF_COMPACTION_ENTRY,
@@ -382,7 +383,7 @@ async function createHarness(): Promise<Harness> {
     activeTools,
     mods,
     bridge: findExt(SIBLING_BRIDGE_ENTRY),
-    staging: findExt(join(STAGING_DIR, "src/index.ts")),
+    staging: findExt(POLICY_EXT_PATH),
     enhanced: findExt(SIBLING_ENHANCED_TREE_ENTRY),
     branch: findExt(SIBLING_BRANCH_MEMORY_ENTRY),
     selfCompaction: findExt(SIBLING_SELF_COMPACTION_ENTRY),
@@ -899,10 +900,11 @@ test("E2E-C: real loopback DelegationIpcServer auth (401/403/200), promoteToAxio
         const delivered = uiNoticeMessages[0]!;
         assert.equal(delivered.options?.triggerTurn, false, "ui notice must never trigger a turn");
         assert.equal(delivered.message.display, true);
-        assert.match(String(delivered.message.content), /\[跨会话公理同步\]/);
+        const syncTitle = getMessages().metaMemory.axiomSyncTitle;
+        assert.ok(String(delivered.message.content).includes(`[${syncTitle}]`));
         assert.equal(delivered.message.details?.dedupeKey, `axiom-sync:${promoted.revision}`);
         assert.ok(
-          h.notifications.slice(notifyBefore).some((n) => n.message.includes("[跨会话公理同步]")),
+          h.notifications.slice(notifyBefore).some((n) => n.message.includes(`[${syncTitle}]`)),
           "host.emitUiNotice must call ctx.ui.notify",
         );
 
@@ -1018,8 +1020,9 @@ test("E2E-D: cross-window [跨会话公理同步] dedupe — originating window 
       assert.equal(firstWindowNotices.length, 1, "originating window emits one sync notice on revision bump");
       assert.equal(firstWindowNotices[0]!.message.details?.dedupeKey, `axiom-sync:${updated.revision}`);
       assert.equal(firstWindowNotices[0]!.options?.triggerTurn, false);
+      const syncTitle = getMessages().frontstageAxioms.syncNoticeTitle;
       assert.ok(
-        h.notifications.slice(notifyBefore).some((n) => n.message.includes("[跨会话公理同步]")),
+        h.notifications.slice(notifyBefore).some((n) => n.message.includes(`[${syncTitle}]`)),
         "originating window renders the sync notice via ui.notify",
       );
 
@@ -1035,7 +1038,7 @@ test("E2E-D: cross-window [跨会话公理同步] dedupe — originating window 
       // Originating window's uiNoticeDedupe suppresses a duplicate notice for the same revision.
       const host = h.getHost();
       const dup = host.emitUiNotice({
-        title: "[跨会话公理同步]",
+        title: `[${syncTitle}]`,
         message: "duplicate delivery for same revision",
         level: "info",
         dedupeKey: `axiom-sync:${updated.revision}`,
@@ -1054,7 +1057,7 @@ test("E2E-D: cross-window [跨会话公理同步] dedupe — originating window 
       assert.equal(siblingCheck1.notified, true);
       assert.equal(siblingCheck1.revision, updated.revision);
       assert.equal(siblingNotices.length, 1);
-      assert.equal(siblingNotices[0]!.title, "跨会话公理同步");
+      assert.equal(siblingNotices[0]!.title, getMessages().frontstageAxioms.syncNoticeTitle);
       assert.equal(siblingNotices[0]!.dedupeKey, `axiom-sync:${updated.revision}`);
       const siblingCheck2 = siblingWatcher.check("sibling");
       assert.equal(siblingCheck2.changed, false);

@@ -10,12 +10,43 @@ import {
 import type { ModelSelectabilityContext } from "./spi.ts";
 import type { WorkerThinkingLevel } from "./types.ts";
 import { THINKING_LEVEL_ORDER } from "./model-priority.ts";
+import { getMessages } from "./i18n/index.ts";
 
 /**
  * Global multi-session model mixer (M10.1 /delegation model).
  * Pure interactive TUI overlay: no command-line arguments, four-sided
  * visibleWidth-aligned Unicode border, live session tabs and in-use counts.
  */
+
+/**
+ * Matches Alt+<letter> across legacy ESC prefix (`\x1bt`, `\x1bT`) and CSI-u /
+ * Kitty / xterm modifyOtherKeys encodings, without ever matching the bare
+ * printable letter (which must remain available for type-to-filter).
+ */
+function matchesMixerAltKey(data: string, letter: "t" | "p" | "r"): boolean {
+  if (matchesKey(data, `alt+${letter}`)) return true;
+  const upper = letter.toUpperCase();
+  if (data === `\u001b${upper}`) return true;
+  const code = letter.charCodeAt(0);
+  const upperCode = upper.charCodeAt(0);
+  const csiU = /^\u001b\[(\d+)(?::\d+)?;(\d+)(?::\d+)?u$/.exec(data);
+  if (csiU) {
+    const cp = Number(csiU[1]);
+    const modBits = Number(csiU[2]) - 1;
+    if ((modBits & 2) !== 0 && (modBits & ~(1 | 2)) === 0 && (cp === code || cp === upperCode)) {
+      return true;
+    }
+  }
+  const modifyOtherKeys = /^\u001b\[27;(\d+);(\d+)~$/.exec(data);
+  if (modifyOtherKeys) {
+    const modBits = Number(modifyOtherKeys[1]);
+    const cp = Number(modifyOtherKeys[2]);
+    if ((modBits & 2) !== 0 && (modBits & ~(1 | 2)) === 0 && (cp === code || cp === upperCode)) {
+      return true;
+    }
+  }
+  return false;
+}
 
 export type MixerStatus =
   | "host_idle"
@@ -352,7 +383,7 @@ export function renderModelMixerLines(
     state.query ? theme.fg("accent", ` · filter: ${state.query}`) : "",
   ].join("");
   rows.push(frame(header));
-  rows.push(frame(theme.fg("dim", "←/→ or Tab switch · ↑/↓ model · type filter · Ctrl+T thinking · Ctrl+P pin · Enter apply · Ctrl+R recover · Esc close")));
+  rows.push(frame(theme.fg("dim", getMessages().mixer.shortcutHint)));
   rows.push(corner("├", "┤"));
 
   const maxVisibleModels = Math.max(1, options.maxVisibleModels ?? 14);
@@ -534,7 +565,7 @@ export class ModelMixerOverlay implements Component, Focusable {
     if (this.busy) return;
     const session = this.currentSession();
     if (!session || session.isRoot || session.backend !== "pi-rpc") {
-      this.statusMessage = "Ctrl+R applies only to active pi-rpc child sessions";
+      this.statusMessage = getMessages().mixer.recoverOnlyPiRpc;
       this.invalidate();
       return;
     }
@@ -594,17 +625,17 @@ export class ModelMixerOverlay implements Component, Focusable {
       this.invalidate();
       return;
     }
-    if (data === "\u0014") {
-      // Ctrl+T
+    if (matchesMixerAltKey(data, "t")) {
+      // Alt+T: cycle thinking level (M10.10 1A)
       this.thinking = cycleMixerThinking(this.thinking, this.highlightedModel());
       this.invalidate();
       return;
     }
-    if (data === "\u0010") {
-      // Ctrl+P
+    if (matchesMixerAltKey(data, "p")) {
+      // Alt+P: toggle pin (M10.10 1A)
       const session = this.currentSession();
       if (!session || session.isRoot || session.backend === "agy-cli") {
-        this.statusMessage = "Pin is N/A for root and agy-cli sessions";
+        this.statusMessage = getMessages().mixer.pinNa;
       } else {
         this.pin = !this.pin;
         this.statusMessage = `Pin: ${this.pin ? "ON" : "OFF"}`;
@@ -612,8 +643,8 @@ export class ModelMixerOverlay implements Component, Focusable {
       this.invalidate();
       return;
     }
-    if (data === "\u0012") {
-      // Ctrl+R
+    if (matchesMixerAltKey(data, "r")) {
+      // Alt+R: force recover active pi-rpc child session (M10.10 1A)
       void this.forceRecover();
       return;
     }

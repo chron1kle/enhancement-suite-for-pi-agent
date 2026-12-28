@@ -29,6 +29,7 @@ import {
   type SelfCompactionOptions,
 } from "../src/index.ts";
 import { findActiveTaskStartSlotIndex } from "../src/tree-analysis.ts";
+import { getMessages } from "../src/i18n/index.ts";
 
 function makeUser(text: string, ts = Date.now()): UserMessage {
   return { role: "user", content: [{ type: "text", text }], timestamp: ts };
@@ -596,7 +597,7 @@ describe("M10.3 Track B: B1 tail stubs, housekeeping prefixes and t1 Next receip
       const next = commit.content[0].text.split("\n").find((l: string) => l.startsWith("- Next:"))!;
       assert.match(next, /housekeeping|内务整备/i);
       assert.match(next, /idle/i);
-      assert.match(next, /Do NOT continue old business actions/i);
+      assert.match(next, /Do NOT continue old business actions|请勿继续执行旧业务/);
       assert.doesNotMatch(next, /Continue executing .* immediately/);
       assert.ok(uOld);
     });
@@ -617,7 +618,7 @@ describe("M10.3 Track B: B1 tail stubs, housekeeping prefixes and t1 Next receip
         remainingAttempts: 2,
         armedAt: new Date().toISOString(),
       });
-      assert.match(outline, /continue executing your original task in the same turn/i);
+      assert.match(outline, /continue executing your original task in the same turn|请立即在同一轮继续执行原任务/);
       assert.doesNotMatch(outline, /结单内务整备/);
 
       const commit = await h.callTool("compact_commit", {
@@ -626,9 +627,9 @@ describe("M10.3 Track B: B1 tail stubs, housekeeping prefixes and t1 Next receip
       assert.equal(commit.details.committed, true);
       assert.equal(commit.details.housekeeping, false);
       const next = commit.content[0].text.split("\n").find((l: string) => l.startsWith("- Next:"))!;
-      assert.match(next, /^- Next: Session Tree Outline unmounted and all tools unlocked\. Continue executing/);
-      assert.match(next, /immediately\.$/);
-      assert.doesNotMatch(next, /quietly end this turn|return to idle/i);
+      assert.equal(next, getMessages().receiptRegularContinue("Fix parser bug and run tests"));
+      assert.match(next, /立即继续执行|Continue executing/);
+      assert.doesNotMatch(next, /安静结束本轮|回到 idle|quietly end this turn|return to idle/i);
       assert.ok(u2);
     });
 

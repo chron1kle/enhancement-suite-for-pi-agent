@@ -1,6 +1,6 @@
 {
   "name": "pi-self-compaction-extension",
-  "version": "0.10.1",
+  "version": "0.10.2",
   "type": "module",
   "description": "Standalone LLM-facing two-stage selective context self-compaction extension for Pi Agent",
   "license": "MIT",

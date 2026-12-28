@@ -38,6 +38,7 @@ import selfCompactionExtension, {
   type WorkingMemorySnapshot,
   validateAndNormalizeCommitRanges,
 } from "../src/index.ts";
+import { getMessages } from "../src/i18n/index.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const EXTENSION_ENTRY = path.resolve(__dirname, "../src/index.ts");
@@ -523,7 +524,7 @@ describe("pi-self-compaction-extension", () => {
     // Still armed on retry
     const ctxRetry = await h.runContext();
     assert.equal(
-      ctxRetry.some((m) => getMessageText(m).includes("Remaining commit attempts: 1")),
+      ctxRetry.some((m) => getMessageText(m).includes(getMessages().outlineRemainingAttempts(1))),
       true,
     );
 
@@ -611,8 +612,8 @@ describe("pi-self-compaction-extension", () => {
     // /self-compact status
     await h.runCommand("self-compact", "status");
     const statusMsg = h.notifications[h.notifications.length - 1]?.message ?? "";
-    assert.match(statusMsg, /Active fold batches on branch: 2/);
-    assert.match(statusMsg, /Effective folded blocks: 1/);
+    assert.ok(statusMsg.includes(getMessages().statusActiveBatches(2)));
+    assert.ok(statusMsg.includes(getMessages().statusEffectiveFolds(1)));
 
     // /self-compact unfold last -> undoes Round 2, automatically re-exposing Round 1's fold!
     await h.runCommand("self-compact", "unfold last");
@@ -751,7 +752,7 @@ describe("pi-self-compaction-extension", () => {
     // Outline explicitly reminds about Stage 2 lock and seamless continuation
     const outlineCtx = await h.runContext();
     const outlineText = getMessageText(outlineCtx[outlineCtx.length - 1]);
-    assert.match(outlineText, /STRICT STAGE 2 GATE/);
+    assert.match(outlineText, /STRICT STAGE 2 GATE|严格 Stage 2 门禁/);
     assert.match(outlineText, /\[Self-Compaction Brief\]/);
 
     // Stage 2 commit returns concise 4-line [Self-Compaction Brief] and unlocks all tools in the same loop
@@ -765,9 +766,9 @@ describe("pi-self-compaction-extension", () => {
     assert.match(briefLines[0], /^\[Self-Compaction Brief\] batch=fold-/);
     assert.match(briefLines[1], new RegExp(`^- Folded: 1 range\\(s\\) \\(${u1}\\.\\.${a1}\\), 2 entries -> 1 summary block\\(s\\)$`));
     assert.match(briefLines[2], /^- Context: ~\d+ -> ~\d+ tokens \(freed ~\d+ tokens\)$/);
-    assert.match(
+    assert.equal(
       briefLines[3],
-      /^- Next: Session Tree Outline unmounted and all tools unlocked\. Continue executing Fix parser bug and run tests immediately\.$/,
+      getMessages().receiptRegularContinue("Fix parser bug and run tests"),
     );
 
     // Immediately unlocked in the same loop without settling
@@ -1278,7 +1279,7 @@ describe("dual-track self-compaction upgrades", () => {
     const noWindowLine = formatWorkingMemoryLine(noWindow)!;
     assert.match(noWindowLine, /^\[Working Memory\] ctx=~60k \| unfolded=20 \(tasks=4\) \| heavy_outputs=2 \(~52k tok\) \| folds=0$/);
     assert.doesNotMatch(noWindowLine, /warning=/);
-    assert.match(formatWorkingMemoryLine({ ...noWindow, estimatedTokens: 500_000 })!, /\| warning=limited headroom for new output$/);
+    assert.ok(formatWorkingMemoryLine({ ...noWindow, estimatedTokens: 500_000 })!.endsWith(getMessages().workingMemoryWarning));
     assert.doesNotMatch(formatWorkingMemoryLine({ ...noWindow, estimatedTokens: 499_999 })!, /warning=/);
 
     assert.equal(DEFAULT_WORKING_MEMORY_OPTIONS.overflowWarningPercent, 65);

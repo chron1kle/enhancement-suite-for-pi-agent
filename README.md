@@ -18,16 +18,24 @@ Choose either option below, then add the `bundle` directory path to your Pi `set
 
 ### Option A — Download Pre-built Bundle from GitHub Releases (Recommended)
 
-Download the pre-built `bundle` archive from [GitHub Releases](https://github.com/chron1kle/enhancement-suite-for-pi-agent/releases) and extract it locally. Then point Pi directly at the extracted `bundle` folder using the `settings.json` snippet below.
+Download the pre-built `v0.10.2` bundle archive for your preferred language from [GitHub Releases](https://github.com/chron1kle/enhancement-suite-for-pi-agent/releases) and extract it locally:
+
+- **English (`en`)**: `enhancement-suite-for-pi-agent-v0.10.2-bundle-en.zip` or `enhancement-suite-for-pi-agent-v0.10.2-bundle-en.tar.gz`
+- **Chinese (`zh`)**: `enhancement-suite-for-pi-agent-v0.10.2-bundle-zh.zip` or `enhancement-suite-for-pi-agent-v0.10.2-bundle-zh.tar.gz`
+
+Then point Pi directly at the extracted `bundle` folder using the `settings.json` snippet below.
 
 ### Option B — Clone & Build from Source
 
-Because `bundle/` is a build artifact (listed in `.gitignore` and not committed to the repo), clone the `publish` branch and build the single-directory bundle locally first:
+Because `bundle/` is a build artifact (listed in `.gitignore` and not committed to the repo), clone the `publish` branch and build the single-directory bundle locally first (defaults to `--locale=en`; pass `--locale=zh` or set `PI_SUITE_LOCALE=zh` for the Chinese build):
 
 ```bash
 git clone -b publish https://github.com/chron1kle/enhancement-suite-for-pi-agent.git
 cd enhancement-suite-for-pi-agent
-npm install && npm run build:dev && npm run promote && npm run build:bundle
+npm install && npm run build:dev -- --locale=en && npm run promote && npm run build:bundle -- --locale=en
+# Chinese build:
+# npm run build:dev -- --locale=zh && npm run promote && npm run build:bundle -- --locale=zh
+# or: PI_SUITE_LOCALE=zh npm run build:dev && PI_SUITE_LOCALE=zh npm run promote && PI_SUITE_LOCALE=zh npm run build:bundle
 ```
 
 Then add the generated `<repo>/bundle` path to your Pi `settings.json`:
@@ -86,16 +94,21 @@ To customize which models the delegation policy uses, place a `profile.local.jso
 |---|---|
 | `Ctrl+Alt+O` | Open the live delegation & sessions tree overlay |
 | `Ctrl+Alt+M` | Open the interactive Model Mixer overlay |
+| `Alt+T` | Cycle thinking level (`Auto` / model cap) inside the Model Mixer |
+| `Alt+P` | Toggle model pin inside the Model Mixer |
+| `Alt+R` | Force recover / switch active stream inside the Model Mixer |
 | `Alt+Shift+Q` | Hold-and-Prepend draft staging (fullscreen sub-view is entered via the sessions tree selector, no standalone shortcut) |
 | `Ctrl+Alt+T` | Open the Enhanced Tree navigator |
+
+> **macOS VS Code terminal note:** Set `"terminal.integrated.macOptionIsMeta": true` in VS Code settings so `Alt+T`, `Alt+P`, `Alt+R`, and `Alt+Shift+Q` are delivered as Meta/Alt shortcuts instead of special characters.
 
 ## Building from Source
 
 ```bash
 npm run typecheck
-npm run build:dev
+npm run build:dev -- --locale=en   # or --locale=zh (or PI_SUITE_LOCALE=zh)
 npm run promote
-npm run build:bundle
+npm run build:bundle -- --locale=en
 npm test
 PI_SUITE_VERIFY_FINAL=1 npm run verify:pi-compat
 ```

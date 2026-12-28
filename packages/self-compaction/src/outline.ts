@@ -1,4 +1,5 @@
 import { asRecord, extractMessageRecord } from "./record-guards.ts";
+import { getMessages } from "./i18n/index.ts";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { UserMessage } from "@earendil-works/pi-ai";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -73,7 +74,9 @@ export function isT1HousekeepingPreparation(
     break;
   }
 
-  const semantics = /\bt1\b.*housekeeping|settlement\s+housekeeping|内务整备|静默内务/i;
+  // Bilingual union (additive only): keep Chinese keywords and expand English phrases.
+  // Generic standalone "housekeeping" intentionally stays excluded (t1 semantics only).
+  const semantics = /\bt1\b.*housekeeping|settlement\s+housekeeping|silent\s+housekeeping|内务整备|静默内务/i;
   if (armed?.induction && semantics.test(armed.induction)) return true;
   if (armed?.currentGoal && semantics.test(armed.currentGoal)) return true;
   return false;
@@ -180,45 +183,35 @@ export function buildSessionTreeOutlineText(
     seq++;
   }
 
+  const msg = getMessages();
   const headerLines: string[] = [
     "[Session Tree Outline]",
-    "This outline is temporarily mounted for Stage 2 of self-compaction and is NOT persisted to disk.",
-    `Active branch entries shown: ${lines.length} | Estimated context tokens: ~${totalEstimatedTokens} tok`,
+    msg.outlineMountNotice,
+    msg.outlineActiveBranch(lines.length, totalEstimatedTokens),
     compressibleStartId && compressibleEndId
-      ? `Compressible window: ${compressibleStartId} .. ${compressibleEndId} (${compressibleCount} selectable items)`
-      : "Compressible window: none",
-    `Protected active-turn start: ${armed.protectedFromEntryId} (this entry and everything after it MUST NOT be selected)`,
-    `Remaining commit attempts: ${armed.remainingAttempts}`,
+      ? msg.outlineCompressibleWindow(compressibleStartId, compressibleEndId, compressibleCount)
+      : msg.outlineCompressibleWindowNone,
+    msg.outlineProtectedActiveTurn(armed.protectedFromEntryId),
+    msg.outlineRemainingAttempts(armed.remainingAttempts),
     "",
-    "Stage 1 Induction:",
+    msg.outlineStage1Induction,
     armed.induction,
   ];
 
   if (armed.currentGoal) {
-    headerLines.push("", "Current Goal:", armed.currentGoal);
+    headerLines.push("", msg.outlineCurrentGoal, armed.currentGoal);
   }
 
   headerLines.push(
     "",
-    "Entries (oldest -> newest):",
+    msg.outlineEntriesHeader,
     ...lines,
     "",
-    "Action required NOW:",
-    "- STRICT STAGE 2 GATE: Calling any tool other than `compact_commit` is blocked in this step.",
-    "- Call `compact_commit` with `ranges: [{ startId, endId, summary, label? }, ...]` covering all non-overlapping historical spans you want to fold.",
-    "- For oversized toolResult payloads, use `stubToolResults: [{ entryId | tail | toolCallId, summary, label?, toolName? }]` to keep the protocol shell in place while replacing the payload.",
-    "- Select whole `[atomicSpan: start..end]` tool-call groups together (partial tool spans will be expanded outward automatically, and will fail if expansion touches a protected entry).",
-    "- NEVER select entries marked `[PROTECTED - DO NOT SELECT]`.",
-    "- Preserve the active `[ANCHOR]` (latest `[TASK-PROMPT]`) node; folding every protected anchor in one batch is soft-rejected (pass `allowFullFold: true` to override).",
-    "- You may also include an already `[FOLDED a..b]` block inside a wider range to merge it into a new summary.",
-    "- Or call `compact_commit({ cancel: true })` to abort without modifying context.",
+    msg.outlineActionRequired,
+    ...msg.outlineActionItems,
     ...(isT1HousekeepingPreparation(analysis, armed)
-      ? [
-          "- Settlement housekeeping preparation (结单内务整备): once `compact_commit` returns `[Self-Compaction Brief]`, housekeeping preparation is complete — you may quietly end this turn and return to idle (安静结束本轮回到 idle 等待). Do NOT continue old business actions or repeat status reports.",
-        ]
-      : [
-          "- Immediately after `compact_commit` returns `[Self-Compaction Brief]`, continue executing your original task in the same turn (do not stop to report compaction alone).",
-        ]),
+      ? [msg.outlineHousekeepingItem]
+      : [msg.outlineRegularItem]),
   );
 
   return headerLines.join("\n");
@@ -317,7 +310,7 @@ export function formatWorkingMemoryLine(
     (snapshot.contextWindow === undefined && snapshot.estimatedTokens >= cfg.overflowWarningTokens);
 
   const line = `${base}${archivablePart}`;
-  return nearLimit ? `${line} | warning=limited headroom for new output` : line;
+  return nearLimit ? `${line} | ${getMessages().workingMemoryWarning}` : line;
 }
 
 /** Build a temporary provider-safe UserMessage for `[Working Memory]` (never persisted to disk). */

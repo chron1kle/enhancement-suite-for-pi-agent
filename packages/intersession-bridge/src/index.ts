@@ -70,6 +70,7 @@ import {
   type ModelMixerApplyRequest,
   type ModelMixerData,
 } from "./model-mixer-overlay.ts";
+import { getMessages } from "./i18n/index.ts";
 import {
   BRIDGE_SPI_SYMBOL,
   disposeModePolicy,
@@ -438,213 +439,61 @@ function formatDelegationHelp(
   residentNames: string[],
   subcommand?: string,
 ): string {
+  const m = getMessages();
+  const labels = m.help.labels;
   const sub = subcommand?.trim().toLowerCase();
-  const subHelp: Record<string, { desc: string; syntax: string; examples: string; notes: string }> = {
-    on: {
-      desc: "开启委派模式（当前分支无历史时自动新建，有历史时支持恢复或新开纪元）。",
-      syntax: `/${cmd} on [resume|renew]`,
-      examples: `/${cmd} on  |  /${cmd} on resume  |  /${cmd} on renew`,
-      notes: "仅主会话空闲态且持有写租约时可用；默认复用已有分支状态。",
-    },
-    renew: {
-      desc: "以全新纪元重置当前分支委派状态（不复用旧纪元 Worker）。",
-      syntax: `/${cmd} on renew`,
-      examples: `/${cmd} on renew`,
-      notes: "等价于 /delegation on renew；需空闲且持有写租约。",
-    },
-    resume: {
-      desc: "恢复当前分支已有的委派状态与离线 Worker。",
-      syntax: `/${cmd} on resume`,
-      examples: `/${cmd} on resume`,
-      notes: "等价于 /delegation on resume；需空闲且持有写租约。",
-    },
-    pause: {
-      desc: "软暂停门控别名，关闭新轮次并冻结逻辑时钟。",
-      syntax: `/${cmd} pause [on|off|toggle|status] [staggerSec]`,
-      examples: `/${cmd} pause on  |  /${cmd} pause status`,
-      notes: "等价于 /${cmd} freeze；变更需写租约。",
-    },
-    off: {
-      desc: "退出委派模式并恢复前台常规工具。",
-      syntax: `/${cmd} off`,
-      examples: `/${cmd} off`,
-      notes: "仅主会话空闲态且持有写租约时可用。",
-    },
-    status: {
-      desc: "主动核验各 Worker 状态并展示当前委派模式、纪元与任务摘要。",
-      syntax: `/${cmd} status [worker]`,
-      examples: `/${cmd} status  |  /${cmd} status worker-1`,
-      notes: "只读安全命令，streaming / 副窗口只读态均可随时执行。",
-    },
-    takeover: {
-      desc: "从另一个存活进程接管当前会话文件的单写者租约。",
-      syntax: `/${cmd} takeover`,
-      examples: `/${cmd} takeover`,
-      notes: "副窗口只读态恢复写权限的唯一入口；无持久化 sessionFile 时不可用。",
-    },
-    errors: {
-      desc: "查看、测试、修改、重置或交互式编辑错误路由规则。",
-      syntax: `/${cmd} errors list|test|set|reset|edit`,
-      examples: `/${cmd} errors list  |  /${cmd} errors edit`,
-      notes: "streaming 时可查询；set/reset/edit 需写租约。",
-    },
-    history: {
-      desc: "读取指定 Worker 的在线或本地 JSONL 会话历史。",
-      syntax: `/${cmd} history <worker> [limit=20 offset=0 since=... role=assistant onlyErrors includeTools]`,
-      examples: `/${cmd} history worker-1 limit=30 onlyErrors`,
-      notes: "只读安全命令，streaming / 副窗口只读态均可执行。",
-    },
-    expand: {
-      desc: "调整编辑器下方 Sessions Tree 的展开状态与显示行数。",
-      syntax: `/${cmd} expand [on|off|1..20]`,
-      examples: `/${cmd} expand on  |  /${cmd} expand 8`,
-      notes: "只读安全命令；Ctrl+Alt+O 切换树/编辑器焦点。",
-    },
-    bind: {
-      desc: "绑定或恢复一个 Worker 运行时实例。",
-      syntax: `/${cmd} bind name=<worker> cwd=<path> [backend=<id>] [profile=<id>] [session=<path>] [model=...] [thinking=...] [tools=...]`,
-      examples: `/${cmd} bind name=worker-1 cwd=. profile=worker`,
-      notes: "需已开启委派模式、空闲且持有写租约。",
-    },
-    unbind: {
-      desc: "停止并解绑指定 Worker，默认 discard（不可逆），可选 suspend 以便后续恢复。",
-      syntax: `/${cmd} unbind <worker> [discard|suspend]`,
-      examples: `/${cmd} unbind worker-1 suspend`,
-      notes: "resident 节点受保护不可 discard；需空闲且持有写租约。",
-    },
-    discard: {
-      desc: "不可逆归档指定或全部 offline(suspended) Worker 为 offline(discarded)。",
-      syntax: `/${cmd} discard <worker...|all>`,
-      examples: `/${cmd} discard worker-1  |  /${cmd} discard all`,
-      notes: "不可逆操作，resident 节点会被跳过；需空闲且持有写租约。",
-    },
-    model: {
-      desc: "打开多会话交互式模型混音器浮层。",
-      syntax: `/${cmd} model`,
-      examples: `/${cmd} model`,
-      notes: "streaming 期间可用；快捷键 Ctrl+Alt+M 直唤。",
-    },
-    answer: {
-      desc: "回复或取消指定 Worker 的挂起 ask_user / UI 提问。",
-      syntax: `/${cmd} answer <worker> <answer> [requestId=<id>] [--cancel]`,
-      examples: `/${cmd} answer worker-1 yes  |  /${cmd} answer worker-1 --cancel`,
-      notes: "streaming 期间可用；需持有写租约。",
-    },
-    "direct-steer": {
-      desc: "对在途未结算 Worker 下发即时纠偏指令并通知祖先节点。",
-      syntax: `/${cmd} direct-steer <worker> <instruction>`,
-      examples: `/${cmd} direct-steer worker-1 Focus on unit tests only`,
-      notes: "streaming 期间可用；仅面向在途节点，需持有写租约。",
-    },
-    delete: {
-      desc: "删除当前分支的委派状态与对应 Worker 会话文件。",
-      syntax: `/${cmd} delete [--confirm]`,
-      examples: `/${cmd} delete --confirm`,
-      notes: "高危不可逆操作；需空闲且持有写租约。",
-    },
-    gc: {
-      desc: "回收离线 Worker、终态任务及孤立会话文件。",
-      syntax: `/${cmd} gc [workers...] [discarded|all] [ignore-branches] [keep-files] [keep-tasks] [preview] [force]`,
-      examples: `/${cmd} gc preview  |  /${cmd} gc discarded force`,
-      notes: "建议先加 preview 预演；需空闲且持有写租约。",
-    },
-    freeze: {
-      desc: "关闭软暂停门控（0-token 本地阻塞新轮次并冻结逻辑时钟）。",
-      syntax: `/${cmd} freeze [on|off|toggle|status] [staggerSec]`,
-      examples: `/${cmd} freeze on  |  /${cmd} freeze status`,
-      notes: "等价于独立命令 /freeze；streaming 可用，变更需写租约。",
-    },
-    unfreeze: {
-      desc: "打开软暂停门控并按 staggerSec 错峰放行等待队列。",
-      syntax: `/${cmd} unfreeze [staggerSec]`,
-      examples: `/${cmd} unfreeze 2.5`,
-      notes: "等价于 /freeze off；streaming 可用，变更需写租约。",
-    },
-    stop: {
-      desc: "暂停活跃 Worker 而不中止任务（soft 优雅收束 / force 硬停 / clear 清标志）。",
-      syntax: `/${cmd} stop [force|clear]`,
-      examples: `/${cmd} stop  |  /${cmd} stop force  |  /${cmd} stop clear`,
-      notes: "等价于独立命令 /stop；streaming 可用，变更需写租约。",
-    },
-  };
-  for (const rName of residentNames) {
-    subHelp[rName.toLowerCase()] = {
-      desc: `查看、重启或重置常驻节点 (${rName})。`,
-      syntax: `/${cmd} ${rName} restart|reset|status [worker]`,
-      examples: `/${cmd} ${rName} status  |  /${cmd} ${rName} restart`,
-      notes: "status 为只读；restart/reset 需持有写租约。",
+  const replaceCmd = (value: string): string => value.replaceAll("{cmd}", cmd);
+  const subHelp: Record<string, { desc: string; syntax: string; examples: string; notes: string }> =
+    {};
+  for (const [key, info] of Object.entries(m.help.subcommands)) {
+    subHelp[key] = {
+      desc: replaceCmd(info.desc),
+      syntax: replaceCmd(info.syntax),
+      examples: replaceCmd(info.examples),
+      notes: replaceCmd(info.notes),
     };
+  }
+  for (const rName of residentNames) {
+    const info = m.help.residentSubcommand(rName, cmd);
+    subHelp[rName.toLowerCase()] = info;
   }
   if (sub && subHelp[sub]) {
     const info = subHelp[sub]!;
     return [
-      `/${cmd} ${sub} — 帮助`,
-      `【功能简介】${info.desc}`,
-      `【语法】${info.syntax}`,
-      `【常用示例】${info.examples}`,
-      `【状态限制与注意事项】${info.notes}`,
+      m.help.subcommandTitle(cmd, sub),
+      `${labels.intro}${info.desc}`,
+      `${labels.syntax}${info.syntax}`,
+      `${labels.examples}${info.examples}`,
+      `${labels.notes}${info.notes}`,
     ].join("\n");
   }
   return [
-    `/${cmd} — 委派控制面帮助`,
-    "【功能简介】管理跨会话 Worker 绑定、状态观测、暂停门控、模型混音、错误处理与垃圾回收。",
-    "【语法与子命令】",
-    `  /${cmd} on [resume|renew]  |  /${cmd} off  |  /${cmd} status [worker]  |  /${cmd} takeover  |  /${cmd} renew | resume | pause`,
-    `  /${cmd} bind name=<w> cwd=<dir> [backend=...] [profile=...]  |  /${cmd} unbind <w> [discard|suspend]  |  /${cmd} discard <w...|all>`,
-    `  /${cmd} history <w> [...]  |  /${cmd} expand [on|off|1..20]  |  /${cmd} model  |  /${cmd} errors list|test|set|reset|edit|help`,
-    `  /${cmd} answer <w> <text> [requestId=...] [--cancel]  |  /${cmd} direct-steer <w> <instruction>  |  /${cmd} resident restart|reset|status`,
-    `  /${cmd} freeze [on|off|toggle|status] [sec]  |  /${cmd} unfreeze [sec]  |  /${cmd} stop [soft|force|clear]  |  /axioms`,
-    `  /${cmd} gc [workers...] [discarded|all] [preview] [force]  |  /${cmd} delete [--confirm]`,
+    m.help.delegationTitle(cmd),
+    `${labels.intro}${m.help.delegationIntro}`,
+    labels.syntaxAndSubcommands,
+    ...m.help.delegationSyntaxLines(cmd).slice(0, -1),
     ...residentNames.map((name) => `  /${cmd} ${name} restart|reset|status [worker]`),
-    `  /${cmd} help | --help | -h  |  /${cmd} <subcmd> help`,
-    "【快捷键对照】Ctrl+Alt+O 切换树/编辑器焦点 · Ctrl+Alt+M 模型混音器 · Alt+Shift+Q 暂存草稿 (/hold)",
-    `【常用示例】/${cmd} on  |  /${cmd} status  |  /${cmd} gc preview  |  /${cmd} bind help`,
-    "【状态限制与注意事项】help/status/history/expand 在 streaming 与副窗口只读态均可用；model/answer/direct-steer/errors 在 streaming 可用；其余变更操作需空闲且持有写租约（副窗口先执行 takeover）。",
+    ...m.help.delegationSyntaxLines(cmd).slice(-1),
+    labels.shortcuts + m.help.delegationShortcuts,
+    m.help.delegationExamples(cmd),
+    m.help.delegationNotes,
   ].join("\n");
 }
 
 function formatFreezeHelp(): string {
-  return [
-    "/freeze — 软暂停门控帮助",
-    "【功能简介】在本地 0-token 关闭/开启软暂停门控并冻结 PauseAwareTimer 逻辑时钟，避免空转或突发限流。",
-    "【语法与子命令】/freeze [on|off|toggle|status|help|--help|-h] [staggerSec]",
-    "【快捷键对照】无专属热键（可配合 /unfreeze 快速恢复）。",
-    "【常用示例】/freeze on  |  /freeze status  |  /freeze off 2.5",
-    "【状态限制与注意事项】staggerSec 范围 1..15 秒；help/status 只读安全；on/off/toggle 需持有写租约。",
-  ].join("\n");
+  return getMessages().help.freeze.join("\n");
 }
 
 function formatUnfreezeHelp(): string {
-  return [
-    "/unfreeze — 解除软暂停门控帮助",
-    "【功能简介】/freeze off 的语义化别名，重新打开软暂停门控并按错峰间隔放行等待中的请求。",
-    "【语法与子命令】/unfreeze [staggerSec|help|--help|-h]",
-    "【快捷键对照】无专属热键。",
-    "【常用示例】/unfreeze  |  /unfreeze 3",
-    "【状态限制与注意事项】staggerSec 范围 1..15 秒；help 只读安全；执行需持有写租约。",
-  ].join("\n");
+  return getMessages().help.unfreeze.join("\n");
 }
 
 function formatStopHelp(): string {
-  return [
-    "/stop — 优雅/强制暂停活跃 Worker 帮助",
-    "【功能简介】暂停活跃 Worker 推进而不将底层任务标为终态，便于人工介入后继续 steering 或恢复。",
-    "【语法与子命令】/stop [soft|force|clear|help|--help|-h]",
-    "【快捷键对照】无全局热键（子视图内双段 Ctrl+C 仅中止当前查看的子 Worker）。",
-    "【常用示例】/stop  |  /stop force  |  /stop clear",
-    "【状态限制与注意事项】help 只读安全；soft/force/clear 需持有写租约。默认模式为 soft。",
-  ].join("\n");
+  return getMessages().help.stop.join("\n");
 }
 
 function formatHoldHelp(): string {
-  return [
-    "/hold — 主会话暂存前置队列帮助",
-    "【功能简介】在空闲态暂存草稿，并在下次交互式普通消息发送前自动拼接到队首（支持跨 /reload 分支恢复）。",
-    "【语法与子命令】/hold [text | pop | clear | list | help | --help | -h]",
-    "【快捷键对照】Alt+Shift+Q 快速暂存当前主编辑器草稿（全屏子视图或混音器打开时放行；未注册 Alt+Q 以避让系统队列退队）。",
-    "【常用示例】/hold  |  /hold 先核查类型检查  |  /hold list  |  /hold pop  |  /hold clear",
-    "【状态限制与注意事项】help/list 只读安全且不压入队列；入队与 pop 仅在主会话空闲态且持有写租约时可用；以 / 或 ! 开头以及非 interactive 输入不触发拼接；delegation 模式关闭时同样可用。",
-  ].join("\n");
+  return getMessages().help.hold.join("\n");
 }
 const HOLD_QUEUE_ENTRY_TYPE = "hold-prepend-queue";
 const HOLD_QUEUE_WIDGET_ID = "delegation-hold-queue";
@@ -2463,7 +2312,7 @@ export default function delegationPolicyExtension(pi: ExtensionAPI): void {
         `requestId: ${ask.requestId} (method: ${ask.method})`,
         ask.question,
         optionText,
-        "请用 worker_answer(worker, answer, requestId) 或 /delegation answer <worker> <answer> 回复；cancel 可取消提问。",
+        getMessages().index.askUserHint,
       ]
         .filter(Boolean)
         .join("\n");
@@ -3967,10 +3816,7 @@ export default function delegationPolicyExtension(pi: ExtensionAPI): void {
           store.flushSync();
           await applyModeState(ctx);
           if (wasUnclean && ctx.hasUI) {
-            ctx.ui.notify(
-              "检测到上次非正常退出，已安全挂起历史节点；输入 /delegation on 按需恢复",
-              "warning",
-            );
+            ctx.ui.notify(getMessages().worker.crashDetected, "warning");
           }
         } else {
           const legacyCandidate =
@@ -4012,10 +3858,7 @@ export default function delegationPolicyExtension(pi: ExtensionAPI): void {
             store.flushSync();
             await applyModeState(ctx);
             if (wasUnclean && ctx.hasUI) {
-              ctx.ui.notify(
-                "检测到上次非正常退出，已安全挂起历史节点；输入 /delegation on 按需恢复",
-                "warning",
-              );
+              ctx.ui.notify(getMessages().worker.crashDetected, "warning");
             }
           } else {
             if (writable && hasPriorState && modeBeforeStart.lastHostPid !== process.pid) {
@@ -4118,7 +3961,7 @@ export default function delegationPolicyExtension(pi: ExtensionAPI): void {
       if (frontstageToolsSet.has(event.toolName)) return undefined;
       return {
         block: true,
-        reason: `Delegation Mode: ${event.toolName} 不能直接调用，请通过 delegate_task 委派给已绑定 Worker。`,
+        reason: getMessages().index.delegationModeBlocked(event.toolName),
       };
     });
 
@@ -4126,7 +3969,7 @@ export default function delegationPolicyExtension(pi: ExtensionAPI): void {
       if (!delegationModeEnabled) return undefined;
       return {
         result: {
-          output: `Delegation Mode 禁止前台 shell: ${event.command}`,
+          output: getMessages().index.delegationModeBlockedShell(event.command),
           exitCode: 1,
           cancelled: true,
           truncated: false,
@@ -4385,8 +4228,7 @@ export default function delegationPolicyExtension(pi: ExtensionAPI): void {
 
     const registeredCmd = initialPolicy.commandName?.trim() || "delegation";
     pi.registerCommand(registeredCmd, {
-      description:
-        `委派控制面：/${registeredCmd} on|off|status|takeover|errors|history|expand|bind|unbind|discard|resident|model|answer|direct-steer|freeze|unfreeze|stop|gc|delete|help|/axioms`,
+      description: getMessages().index.delegationControlLine(registeredCmd),
       getArgumentCompletions: (argumentPrefix) =>
         getDelegationArgumentCompletions(argumentPrefix, getCompletionContext()),
       handler: async (args, ctx) => {
@@ -4474,7 +4316,7 @@ export default function delegationPolicyExtension(pi: ExtensionAPI): void {
     });
 
     pi.registerCommand("freeze", {
-      description: "软暂停门控（0-token 冻结逻辑时钟）：/freeze [on|off|toggle|status|help] [staggerSec]",
+      description: getMessages().commands.freezeDescription,
       getArgumentCompletions: (argumentPrefix) => {
         const tokens = argumentPrefix.trim().split(/\s+/);
         const onlyToken = argumentPrefix.trim() === "" || !argumentPrefix.includes(" ");
@@ -4529,7 +4371,7 @@ export default function delegationPolicyExtension(pi: ExtensionAPI): void {
     });
 
     pi.registerCommand("unfreeze", {
-      description: "打开软暂停门控并错峰放行（/freeze off 别名）：/unfreeze [staggerSec|help]",
+      description: getMessages().commands.unfreezeDescription,
       getArgumentCompletions: (argumentPrefix) => {
         const trimmed = argumentPrefix.trimStart();
         if (trimmed.includes(" ")) return null;
@@ -4557,7 +4399,7 @@ export default function delegationPolicyExtension(pi: ExtensionAPI): void {
     });
 
     pi.registerCommand("stop", {
-      description: "暂停活跃 Worker 而不中止任务：/stop [soft|force|clear|help]",
+      description: getMessages().commands.stopDescription,
       getArgumentCompletions: (argumentPrefix) => {
         const trimmed = argumentPrefix.trimStart();
         if (trimmed.includes(" ")) return null;
@@ -4655,7 +4497,7 @@ export default function delegationPolicyExtension(pi: ExtensionAPI): void {
     });
 
     pi.registerCommand("hold", {
-      description: "主会话暂存前置队列（空闲态入队）：/hold [text | pop | clear | list | help]",
+      description: getMessages().commands.holdDescription,
       getArgumentCompletions: (argumentPrefix) => {
         const trimmed = argumentPrefix.trim();
         if (trimmed.includes(" ")) return [];

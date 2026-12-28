@@ -106,6 +106,10 @@ export const DEGENERATION_SIGNATURES: readonly string[] = [
   "你好！请问有什么可以帮",
   "有什么我可以帮您",
   "请问今天想做什么",
+  "hello! how can i help",
+  "hi! how can i help",
+  "what can i do for you today",
+  "i'm sorry, i seem to have lost my context",
 ];
 
 /** Pure short greetings stripped of punctuation/symbols/whitespace that signal context reset. */
@@ -123,6 +127,9 @@ export const SHORT_DEGENERATION_GREETINGS: ReadonlySet<string> = new Set([
   "您好",
   "嗨",
   "哈喽",
+  "howdy",
+  "greetings",
+  "good day",
 ]);
 
 export function isDegenerationSignature(text: string): boolean {
@@ -449,7 +456,7 @@ const DEFAULT_RULES: readonly ErrorRule[] = [
     match: {
       statusCodes: [429],
       messageMatchMode: "optional",
-      messageAny: ["429", "rate limit", "quota", "too many requests", "余额不足"],
+      messageAny: ["429", "rate limit", "quota", "too many requests", "余额不足", "insufficient_quota", "quota exceeded", "credit balance too low", "payment required", "billing limit", "额度已用尽", "配额不足"],
     },
     retry: { mode: "same_model", delaysSec: [8, 8, 8, 8, 8] },
     onExhausted: { action: "quota_fallback", modelCooldownSec: 7200 },

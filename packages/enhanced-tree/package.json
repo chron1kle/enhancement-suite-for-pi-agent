@@ -1,6 +1,6 @@
 {
   "name": "pi-enhanced-tree-extension",
-  "version": "0.10.1",
+  "version": "0.10.2",
   "type": "module",
   "description": "Standalone enhanced session tree navigator with middle-range compaction and tree grafting for Pi Agent",
   "license": "MIT",

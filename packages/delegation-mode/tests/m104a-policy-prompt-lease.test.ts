@@ -13,6 +13,7 @@ import { dirname, join, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { getBuildLocale, getMessages } from "../src/i18n/index.ts";
 import {
   BRIDGE_SPI_SYMBOL,
   DelegationModelStrategy,
@@ -276,10 +277,11 @@ test("M104A-4B-1: dynamic config card slices strictly by (profile, backend) and 
         readOnly: false,
         tools: [],
       });
-      assert.ok(proxyText.includes("## 当前运行配置卡（快照冻结）"));
+      const pm = getMessages().promptComposer;
+      assert.ok(proxyText.includes(pm.cardTitle));
       assert.ok(proxyText.includes("SYNTHETIC_PROXY_OVERLAY"));
       assert.ok(proxyText.includes("maxTotalWorkers=24"));
-      assert.ok(proxyText.includes("180000ms（3m）"));
+      assert.ok(proxyText.includes(pm.minutesMs(180000, 3)));
       assert.ok(proxyText.includes("example-provider/orch-primary-web"));
       assert.ok(proxyText.includes("example-provider/daemon-primary"));
       assert.ok(proxyText.includes("example-provider/heavy-a"));
@@ -325,8 +327,8 @@ test("M104A-4B-1: dynamic config card slices strictly by (profile, backend) and 
       assert.equal(workerAgyText.includes("mcp__demo__query"), false);
       assert.equal(workerAgyText.includes("mcp__demo__inspect"), false);
       assert.equal(workerAgyText.includes("mcp__demo__tool"), false);
-      assert.ok(workerAgyText.includes("当前命令行沙箱仅挂载原生工具，不挂载其他后端的增量 MCP 工具。"));
-      assert.equal(workerAgyText.includes("免费互备池"), false);
+      assert.ok(workerAgyText.includes(pm.agyCliExtraTools));
+      assert.equal(workerAgyText.includes(pm.freeTierPoolLeaf), false);
 
       const roAgyText = textOf({
         profile: "read-only",
@@ -343,8 +345,14 @@ test("M104A-4B-1: dynamic config card slices strictly by (profile, backend) and 
       assert.equal(roAgyText.includes("mcp__demo__inspect"), false);
       assert.equal(roAgyText.includes("mcp__demo__tool"), false);
       assert.equal(roAgyText.includes("extraToolsByProfile"), false);
-      assert.ok(roAgyText.includes("严禁臆造调用未挂载的外部工具"));
-      assert.ok(roAgyText.includes("当前命令行沙箱仅挂载原生工具，不挂载其他后端的增量 MCP 工具。"));
+      assert.ok(
+        roAgyText.includes(
+          getBuildLocale() === "zh"
+            ? "严禁臆造调用未挂载的外部工具"
+            : "Never fabricate calls to unmounted external tools",
+        ),
+      );
+      assert.ok(roAgyText.includes(pm.agyCliExtraTools));
 
       // Hot-mutating strategy errorHandling mid-session must NOT mutate the frozen config card.
       const beforeMutate = proxyText;

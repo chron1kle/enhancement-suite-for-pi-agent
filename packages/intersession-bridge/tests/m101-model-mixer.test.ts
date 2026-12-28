@@ -394,7 +394,7 @@ describe("M10.1 Track A1: /delegation model global multi-session mixer", () => {
     assert.ok(seenIds.includes("beta/reason-2"));
   });
 
-  it("2A: Ctrl+T cycles Auto..max with model capability clamping; Ctrl+P Pin toggles with N/A for root/agy", () => {
+  it("2A: Alt+T cycles Auto..max with model capability clamping; Alt+P Pin toggles with N/A for root/agy", () => {
     assert.deepEqual(allowedMixerThinkingLevels(MODELS[0]), ["off"], "non-reasoning model only Auto/off");
     assert.deepEqual(allowedMixerThinkingLevels(MODELS[2]), ["off", "minimal", "low", "medium", "high"]);
     assert.equal(cycleMixerThinking("Auto", MODELS[0]), "off");
@@ -405,11 +405,11 @@ describe("M10.1 Track A1: /delegation model global multi-session mixer", () => {
 
     const overlay = makeOverlay(data(), async () => ({ ok: true, message: "" }));
     assert.ok(overlay.lines().join("\n").includes("Thinking: Auto"));
-    overlay.overlay.handleInput("\u0014"); // Ctrl+T
+    overlay.overlay.handleInput("\u001bt"); // Alt+T
     assert.ok(overlay.lines().join("\n").includes("Thinking: off"));
-    overlay.overlay.handleInput("\u0010"); // Ctrl+P
+    overlay.overlay.handleInput("\u001bp"); // Alt+P
     assert.ok(overlay.lines().join("\n").includes("Pin: ON"));
-    overlay.overlay.handleInput("\u0010");
+    overlay.overlay.handleInput("\u001bp");
     assert.ok(overlay.lines().join("\n").includes("Pin: OFF"));
     overlay.overlay.dispose();
   });
@@ -466,7 +466,7 @@ describe("M10.1 Track A1: /delegation model global multi-session mixer", () => {
     assert.equal(closed, true, "Esc closes overlay");
   });
 
-  it("2A: rootActor Enter calls host setModel + setThinkingLevel; Auto does not pin child thinking; error Enter auto interrupt+recover; Ctrl+R force recover", async () => {
+  it("2A: rootActor Enter calls host setModel + setThinkingLevel; Auto does not pin child thinking; error Enter auto interrupt+recover; Alt+R force recover", async () => {
     const rootDir = mkdtempSync(join(tmpdir(), "pi-m101-mixer-"));
     const rootSessionFile = join(rootDir, "root.jsonl");
     writeFileSync(rootSessionFile, "");
@@ -566,7 +566,7 @@ describe("M10.1 Track A1: /delegation model global multi-session mixer", () => {
     assert.ok(plain().includes("applied"), "rootActor inline status shown");
   });
 
-  it("2A: pure overlay applies unpinThinking for Auto and auto interrupt+recover for error / Ctrl+R", async () => {
+  it("2A: pure overlay applies unpinThinking for Auto and auto interrupt+recover for error / Alt+R", async () => {
     const calls: ModelMixerApplyRequest[] = [];
     const overlay = makeOverlay(data(), async (req) => {
       calls.push(req);
@@ -586,8 +586,8 @@ describe("M10.1 Track A1: /delegation model global multi-session mixer", () => {
     assert.equal(calls[1]!.autoHealError, true);
     assert.equal(calls[1]!.forceRecover, false);
 
-    // Ctrl+R -> forceRecover true.
-    overlay.overlay.handleInput("\u0012");
+    // Alt+R -> forceRecover true.
+    overlay.overlay.handleInput("\u001br");
     await new Promise((resolve) => setTimeout(resolve, 0));
     assert.equal(calls[2]!.forceRecover, true);
     overlay.overlay.dispose();
@@ -947,20 +947,20 @@ describe("M10.1 Track A1: /delegation model global multi-session mixer", () => {
     const fastRow = orchLines.find((l: string) => l.includes("alpha/fast"))!;
     assert.ok(betaRow.includes("#1"), `orchestrator chain rank #1 preserved: ${betaRow}`);
     assert.equal(fastRow.includes("#1"), false, `orchestrator chain not overwritten by defaultChain: ${fastRow}`);
-    // pinnedModel: true on child -> Pin: ON shown and passed through (pin: true) without touching Ctrl+P.
+    // pinnedModel: true on child -> Pin: ON shown and passed through (pin: true) without touching Alt+P.
     assert.ok(orchLines[3]!.includes("Pin: ON"), "child pinnedModel reflected in Pin: ON");
 
-    // 4. agy-cli child tab: builtin model reasoning + thinkingLevels allow Ctrl+T multi-level cycling.
+    // 4. agy-cli child tab: builtin model reasoning + thinkingLevels allow Alt+T multi-level cycling.
     overlay.handleInput("\u001b[D"); // index 1 = agy-child
     const agyInitial = plain();
     assert.ok(agyInitial.some((l) => l.includes("agy/agent-x")), "agy builtin listed");
-    overlay.handleInput("\u0014"); // Ctrl+T -> off
+    overlay.handleInput("\u001bt"); // Alt+T -> off
     assert.ok(plain()[3]!.includes("Thinking: off"));
-    overlay.handleInput("\u0014"); // Ctrl+T -> low
+    overlay.handleInput("\u001bt"); // Alt+T -> low
     assert.ok(plain()[3]!.includes("Thinking: low"), "agy reasoning model cycles past off");
-    overlay.handleInput("\u0014"); // Ctrl+T -> medium
+    overlay.handleInput("\u001bt"); // Alt+T -> medium
     assert.ok(plain()[3]!.includes("Thinking: medium"), "agy thinkingLevels cap respected");
-    overlay.handleInput("\u0014"); // Ctrl+T -> Auto (skips high/xhigh/max per thinkingLevels)
+    overlay.handleInput("\u001bt"); // Alt+T -> Auto (skips high/xhigh/max per thinkingLevels)
     assert.ok(plain()[3]!.includes("Thinking: Auto"), "agy thinkingLevels max respected");
   });
 

@@ -35,6 +35,7 @@ import {
   isAdvisorySteerHeaderLine,
   ADVISORY_STEER_HEADER,
 } from "./live-output.ts";
+import { getMessages } from "./i18n/index.ts";
 import { formatContextUsage } from "./topology.ts";
 import { getBridgeSpiRegistry, type PendingPseudoCompactNotice, type ProfilePolicySpec } from "./spi.ts";
 import { formatPauseBanner, safeWaiterActor, type PauseStateSnapshot } from "./stw-pause.ts";
@@ -2490,14 +2491,14 @@ export function createSessionFullscreenComponent(
     if (text.trimStart().startsWith("/")) {
       statusBanner = {
         level: "error",
-        text: `子会话已禁用 slash 命令；请在下方树切回 ${rootActor} 执行`,
+        text: getMessages().tuiBanner.slashDisabled(rootActor),
       };
       invalidate();
       tui.requestRender();
       return;
     }
     if (!entry) {
-      statusBanner = { level: "error", text: "当前子会话不可用，请切回上级会话" };
+      statusBanner = { level: "error", text: getMessages().tuiBanner.childUnavailable };
       invalidate();
       tui.requestRender();
       return;
@@ -2506,7 +2507,10 @@ export function createSessionFullscreenComponent(
     if (!eligibility.allowed) {
       statusBanner = {
         level: "error",
-        text: `${eligibility.reason ?? "当前子会话不支持直接输入"}；请切回上级/${rootActor} 处理`,
+        text: getMessages().tuiBanner.directInputDisabled(
+          eligibility.reason ?? getMessages().tuiBanner.directInputUnsupported,
+          rootActor,
+        ),
       };
       invalidate();
       tui.requestRender();
@@ -2898,7 +2902,7 @@ export function createSessionFullscreenComponent(
         if (draft.length > 0) {
           editor.setText("");
           drafts.set(activeTarget, "");
-          statusBanner = { level: "info", text: "已清空当前输入草稿" };
+          statusBanner = { level: "info", text: getMessages().tuiBanner.draftCleared };
         } else {
           const entry = resolveEntry();
           const taskId = entry?.activeTask?.taskId ?? entry?.live.taskId;
@@ -2906,16 +2910,18 @@ export function createSessionFullscreenComponent(
             void options
               .onAbort(taskId)
               .then(() => {
-                statusBanner = { level: "warning", text: `已中断 ${activeTarget} 的运行中任务` };
+                statusBanner = { level: "warning", text: getMessages().tuiBanner.abortedTask(activeTarget) };
               })
               .catch((error) => {
                 statusBanner = {
                   level: "error",
-                  text: `中断失败: ${error instanceof Error ? error.message : String(error)}`,
+                  text: getMessages().tuiBanner.abortFailed(
+                    error instanceof Error ? error.message : String(error),
+                  ),
                 };
               });
           } else {
-            statusBanner = { level: "info", text: "当前子会话无运行中任务" };
+            statusBanner = { level: "info", text: getMessages().tuiBanner.noRunningTask };
           }
         }
         invalidate();

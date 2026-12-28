@@ -8,6 +8,7 @@ import delegationPolicyExtension from "../src/index.ts";
 import { getBridgeSpiRegistry, resetBridgeSpiRegistry } from "../src/spi.ts";
 import { DEFAULT_STATE_ENTRY_TYPE as STATE_ENTRY_TYPE } from "../src/state.ts";
 import { classifyResumeEligibility } from "../src/topology.ts";
+import { getMessages } from "../src/i18n/index.ts";
 import { createFakeStore, createManager, createMockRpcClient, createSyntheticModePolicy } from "./helpers.ts";
 
 function makeExtensionHarness(branchEntries: Array<{ type: string; customType?: string; data?: any }>, sessionFile: string, dir: string) {
@@ -159,7 +160,7 @@ test("B3-2: same-PID /reload restores only onlineBeforeReload while cross-PID cr
     assert.equal(afterCrash.tasks["T-CRASH"].status, "ABORTED");
     assert.equal(afterCrash.tasks["T-CRASH"].lastError, "unclean_host_exit");
     assert.equal(typeof afterCrash.tasks["T-CRASH"].settledAt, "number");
-    assert.ok(hCrash.notifications.some((n) => n.msg.includes("检测到上次非正常退出")));
+    assert.ok(hCrash.notifications.some((n) => n.msg.includes(getMessages().worker.crashDetected)));
 
     // 1b. Legacy snapshot with lastHostPid === undefined AND active workers/tasks enters cold standby safely.
     resetBridgeSpiRegistry();
@@ -205,7 +206,7 @@ test("B3-2: same-PID /reload restores only onlineBeforeReload while cross-PID cr
     delegationPolicyExtension(hClean.pi);
     for (const fn of hClean.handlers.get("session_start") ?? []) await fn({ reason: "startup" }, hClean.ctx);
     assert.equal(cleanBranch.at(-1)?.data.mode.enabled, false);
-    assert.equal(hClean.notifications.some((n) => n.msg.includes("检测到上次非正常退出")), false);
+    assert.equal(hClean.notifications.some((n) => n.msg.includes(getMessages().worker.crashDetected)), false);
 
     // 3. Same-PID /reload -> unified safe standby (enabled=false, lifecycle-suspended
     //    preserved, zero crash / zero auto-rebind; manual /delegation on resumes).

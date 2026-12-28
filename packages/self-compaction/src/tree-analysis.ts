@@ -722,7 +722,8 @@ function applyAnchorClassification(
     } else if (
       /\[ANCHOR\]/.test(text) ||
       (text.length <= 240 &&
-        /拍板|全盘|最终决定|决定采用|采用方案|明确裁决|最终裁决|务必遵守|hard constraint|final decision|must remain/i.test(text))
+        // Bilingual union (additive only): keep all Chinese keywords and expand English decision/red-line keywords.
+        /拍板|全盘|最终决定|决定采用|采用方案|明确裁决|最终裁决|务必遵守|hard constraint|final decision|must remain|final ruling|decision adopted|red line|redline|non-negotiable|must not modify|critical constraint|immutable section|hard red line/i.test(text))
     ) {
       slot.anchorKind = "task-instruction";
     }

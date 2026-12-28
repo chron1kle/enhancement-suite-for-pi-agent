@@ -165,8 +165,11 @@ test("M10.7 U1-A: unitRationale/taskKind are accepted by all 5 dispatch schemas 
     });
     assert.equal(task.spec.unitRationale, "Information + acceptance closure within one physical package");
     assert.equal(task.spec.taskKind, "unit");
-    assert.match(mock.promptCalls[0] ?? "", /任务边界类型：unit/);
-    assert.match(mock.promptCalls[0] ?? "", /不可再分理由（信息闭包 \+ 验收闭包）：Information \+ acceptance closure/);
+    assert.match(mock.promptCalls[0] ?? "", /(- 任务边界类型：|- Task boundary type: )unit/);
+    assert.match(
+      mock.promptCalls[0] ?? "",
+      /(- 不可再分理由（信息闭包 \+ 验收闭包）：|- Indivisibility rationale \(information \+ acceptance closure\): )Information \+ acceptance closure/,
+    );
     manager.dispose();
   } finally {
     rmSync(dir, { recursive: true, force: true });

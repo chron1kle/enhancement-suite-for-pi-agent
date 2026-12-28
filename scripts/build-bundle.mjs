@@ -1,6 +1,6 @@
 import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { META_NAME, PACKAGES_DIR, ROOT, readJson } from "./lib.mjs";
+import { META_NAME, PACKAGES_DIR, ROOT, assertUniformMetaLocales, readJson } from "./lib.mjs";
 
 const BUNDLE_DIR = join(ROOT, "bundle");
 const BUNDLE_ORDER = [
@@ -11,7 +11,7 @@ const BUNDLE_ORDER = [
   "self-compaction",
 ];
 
-const EXCLUDED_DIR_NAMES = new Set(["state", "sessions"]);
+const EXCLUDED_DIR_NAMES = new Set(["state", "sessions", "logs"]);
 const EXCLUDED_FILE_NAMES = new Set([META_NAME, "runtime-state.json"]);
 
 const STATIC_DAEMON_ASSETS = [
@@ -66,14 +66,14 @@ function copyDaemonStaticAssets(srcDaemonRoot, dstDaemonRoot) {
   return count;
 }
 
-function buildBundleManifest(rootPkg) {
+function buildBundleManifest(rootPkg, locale) {
   const peerDependencies = {};
   for (const key of Object.keys(rootPkg.peerDependencies ?? {}).sort()) {
     peerDependencies[key] = "*";
   }
   return {
     name: "enhancement-suite-for-pi-agent",
-    version: "0.10.1",
+    version: rootPkg.version,
     description:
       "An extensions package for Pi Agent, enhancing its multi-agents coordination capability, including delegation, branch-scoped memory, self-compaction, segmented compaction tree, and daemon resilience.",
     type: "module",
@@ -93,6 +93,7 @@ function buildBundleManifest(rootPkg) {
       "orchestration",
     ],
     peerDependencies,
+    piSuiteLocale: locale,
     pi: {
       extensions: BUNDLE_ORDER.map((pkg) => `./${pkg}/dist/index.js`),
     },
@@ -105,6 +106,11 @@ function main() {
   if (!existsSync(rootLicense)) {
     throw new Error(`missing root LICENSE: ${rootLicense}`);
   }
+
+  const locale = assertUniformMetaLocales(
+    BUNDLE_ORDER.map((pkg) => [pkg, join(PACKAGES_DIR, pkg, "dist", META_NAME)]),
+    "bundle",
+  );
 
   for (const pkg of BUNDLE_ORDER) {
     const entry = join(PACKAGES_DIR, pkg, "dist", "index.js");
@@ -128,17 +134,30 @@ function main() {
     totalFiles += copied;
   }
 
+  const localizedDaemonRoot = join(
+    PACKAGES_DIR,
+    "delegation-mode",
+    "locales",
+    locale,
+    "daemon",
+  );
+  const defaultDaemonRoot = join(PACKAGES_DIR, "delegation-mode", "daemon");
+  const daemonSource = existsSync(localizedDaemonRoot)
+    ? localizedDaemonRoot
+    : defaultDaemonRoot;
   const daemonCopied = copyDaemonStaticAssets(
-    join(PACKAGES_DIR, "delegation-mode", "daemon"),
+    daemonSource,
     join(BUNDLE_DIR, "delegation-mode", "dist", "daemon"),
   );
-  console.log(`[build:bundle] delegation-mode/dist/daemon: copied ${daemonCopied} static asset(s)`);
+  console.log(
+    `[build:bundle] delegation-mode/dist/daemon: copied ${daemonCopied} static asset(s) from ${daemonSource}`,
+  );
   totalFiles += daemonCopied;
 
   copyFileSync(rootLicense, join(BUNDLE_DIR, "LICENSE"));
   totalFiles++;
 
-  const manifest = buildBundleManifest(rootPkg);
+  const manifest = buildBundleManifest(rootPkg, locale);
   writeFileSync(
     join(BUNDLE_DIR, "package.json"),
     JSON.stringify(manifest, null, 2) + "\n",
@@ -146,7 +165,7 @@ function main() {
   );
   totalFiles++;
 
-  console.log(`[build:bundle] bundle/ ready (${totalFiles} total files)`);
+  console.log(`[build:bundle] bundle/ ready (${totalFiles} total files, locale=${locale})`);
 }
 
 main();

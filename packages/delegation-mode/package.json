@@ -1,6 +1,6 @@
 {
   "name": "pi-delegation-mode-extension",
-  "version": "0.10.1",
+  "version": "0.10.2",
   "type": "module",
   "description": "Delegation Mode policy extension for Pi Agent Suite: role prompts, resident daemon runtime, data-driven model scheduling, and error rules",
   "license": "MIT",

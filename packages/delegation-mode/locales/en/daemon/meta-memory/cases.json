@@ -1,0 +1,67 @@
+{
+  "version": 1,
+  "updatedAt": 1798074222901,
+  "revision": "2e979eff2a351cf392e72ed70952208406b60abc3e3dffc3f973f42debaa3603",
+  "cases": [
+    {
+      "id": "C1",
+      "domain": "context",
+      "signature": "heavy-free_max_single_task_thinking_chain_dominates_ctx_high_water",
+      "symptom": "A leaf running example-provider/heavy-free:max during long-horizon work climbed to ~515k/1000k (51%), yet inspection showed single task TASK-EXAMPLE-1 alone accounted for 75.5% with assistant:thinking at 61.4% and toolResult at only 24.0%; four consecutive tasks ran after compaction without folding old tasks on intake or using stubToolResults, and 51% stayed below the 65% warning threshold.",
+      "antiTrigger": "1. Single-shot agy-cli nodes; 2. daemon's own context (separate 220k hard-cap path); 3. example-provider long sessions at ~245k amnesia degeneration (use E5); 4. context below 300k or without high-water evidence; 5. sessions where closed old tasks actually exceed 60% of context—fold completed phases per E3 instead; 6. E1 gateway 500 [Arg] premature close and E7 fast-free thinking 400.",
+      "hitCount": 2,
+      "verifiedSessions": [
+        "orche"
+      ],
+      "createdAt": 1798037925979,
+      "updatedAt": 1798037933833,
+      "rootCause": "Under heavy-free:max, long assistant:thinking chains (61.4%) combined with frequent tool steps dominate context growth; legacy two-step compaction folded only completed old tasks' dialogue/tool outputs without trimming accumulated thinking blocks in the active task, while the 65% line missed gradual sub-threshold buildup.",
+      "remediation": [
+        "1. Break down character share by role (assistant:thinking / toolResult) and task before blaming old-task baggage; when one task's thinking share exceeds 50%, target thinking chains rather than only folding old tasks.",
+        "2. Incrementally fold closed old tasks on the first turn of each new task to avoid carrying 24.5% stale baggage across consecutive runs.",
+        "3. Use stubToolResults on demand to clear noisy tool outputs while monitoring accumulation below the 65% warning line.",
+        "4. Follow-up mechanism design: dedicated assistant:thinking compaction / closed-turn thinking evaporation—submit as proposals upstream without daemon altering business policy directly.",
+        "5. Daemon performs read-only observation and distillation only, never pushing compaction nudges at 51% (leaf objective HUD warns neutrally only at ctx >= 65%)."
+      ]
+    },
+    {
+      "id": "C2",
+      "domain": "architecture-context-pipeline",
+      "signature": "cross_extension_context_filter_applyfolds_role_greedy_cursor_desync_55m_amnesia_loop",
+      "symptom": "After frontstage proxy submitted 4 fold ranges in a batch, context evaporated massively and triggered a ~55-minute tool-loop amnesia: Range #3's right boundary snapped onto the trailing synthetic user message [Delegation Control Snapshot], swallowing 331–360 historical messages; every new assistant(toolCall)+toolResult landed inside that span and evaporated next step, freezing wire payloads at the exact same 37 messages while [Working Memory] HUD still reported unfolded=386 in canonical coordinates; mis-slicing also leaked an orphan OpenAI role:\"tool\" (no name) wrapped into an empty-name functionResponse. Fully reproduced from the 746-line session JSONL and local OpenAI-compatible gateway wire logs.",
+      "antiTrigger": "1. Ordinary network timeouts / upstream unexpected EOF / E6 transient stream drops—follow the retry loop, not fold cursor desync; 2. HTTP 200 semantic amnesia greeting degeneration (E5, example-provider ~245k); 3. Sessions with folds=0, no compact_commit records, or ranges not spanning filtered messages; 4. Pure high-water context (350k / C1 thinking-chain dominance) without recent-turn evaporation or HUD-vs-wire divergence; 5. E1 gateway 500 [Arg] triple-backtick close; 6. single-shot agy-cli nodes and daemon 220k path; 7. single-extension flows without serial context filtering/synthetic tail injection.",
+      "hitCount": 2,
+      "verifiedSessions": [
+        "proxy"
+      ],
+      "createdAt": 1798040200792,
+      "updatedAt": 1798040210784,
+      "rootCause": "Layered domino failure: P0 root cause in applyFoldsToMessages cursor desync—canonical sessionManager still held filtered delegation-ui-notice entries absent from eventMessages, so directAligned failed at index 44 and fell back to pure role-greedy matching without skipping missing entries, causing runaway forward jumps onto synthetic trailing [Delegation Control Snapshot] messages and swallowing new turns. Meanwhile estimateWorkingMemory() counted canonical unfolded=386 vs wire 37–53 messages, and mis-sliced between assistant(toolCall) and toolResult leaking orphan tool messages. P1-C trigger: onPatrol hard-coded advisorySink(message,\"proxy\") on leaf high-water while deliverAdvisory hard-coded caller=getRootActor() with triggerTurn:true, preempting the foreground turn. P1-A/B amplifiers: raw/limit not forwarded in formatWorkerHistoryText, index/id display mismatch, and Tier-A grace dropping worker_history early without scanning toolResult [[retain]] footers.",
+      "remediation": [
+        "1. Recognition priority: when a node repeats identical query tool calls (memory_query / worker_history), claims not to see fresh tool outputs, or shows wide divergence between HUD unfolded and wire message counts, suspect context-folding/projection swallowing recent turns first instead of switching models.",
+        "2. Transform engine hard rule: across serial context hooks, never rely on pure role-greedy fallback or blind [minIdx..maxIdx] spans; require strong fingerprinting + skip-missing + exclude synthetic tail messages ([Delegation Control Snapshot] / custom) + enforce assistant(toolCall)/toolResult pairing invariants + assert post-fold message counts.",
+        "3. Routing & attribution fix: route 350k high-water notices strictly to the leaf's parent/orchestrator with true attribution instead of hard-coding proxy / getRootActor() + triggerTurn:true.",
+        "4. Secondary amplifier fixes: forward raw/limit properly in formatWorkerHistoryText, unify entry.id between display and lookup, retain Tier-A grace across follow-up assistant steps, and parse [[retain]] footers from toolResult outputs.",
+        "5. Wire fingerprint: orphan OpenAI role:\"tool\" (no name) converted into bare {\"functionResponse\":{\"name\":\"\",\"response\":{\"result\":\"...\"}}} appended to a fold block indicates cursor desync.",
+        "6. Daemon posture: keep as cross-session Tier-2/Tier-3 architecture reference only—do not promote to Tier-1 axiom, alter model overrides, or expand daemon runtime duties."
+      ]
+    },
+    {
+      "id": "C3",
+      "domain": "daemon-tool-discipline",
+      "signature": "daemon_worker_model_set_used_display_name_instead_of_fullid_interrupted_active_orchestrator",
+      "symptom": "worker_model(set) returned 'Model not found: <provider>/<display-name>' (e.g. example-provider/light-slot), and a batched setPreferredModel wrote the invalid ID into local overrides; combining interrupt=true/recover=true while isStreaming aborted an in-flight LLM request unnecessarily before a retry with the real fullId succeeded.",
+      "antiTrigger": "1. Target model fullId was already verified byte-for-byte from worker_model(list) fullId/id fields; 2. read-only worker_model(list|get) or advisory_steer only with no switch/override; 3. agy-cli exempt nodes; 4. offline(discarded) or idle node with no active stream doing hot-switch recovery; 5. QUOTA_EXHAUSTED_HALTED state (switching forbidden).",
+      "hitCount": 1,
+      "verifiedSessions": [
+        "daemon-session-example"
+      ],
+      "createdAt": 1798074222901,
+      "updatedAt": 1798074222901,
+      "rootCause": "Each worker_model(list) item exposes provider / id / fullId / name; the example-provider entry had id='light-slot-studio', fullId='example-provider/light-slot-studio', and display alias name='light-slot'. Daemon used the display name instead of fullId while combining interrupt=true/recover=true and setPreferredModel without checking streaming state.",
+      "remediation": [
+        "1. Before any worker_model(action=set) or daemon_l0_control(setPreferredModel), call worker_model(action=list, worker=<target>) and copy fullId (or provider + '/' + id) verbatim—never infer IDs from display names or prose aliases. 2. For isStreaming / waiting_llm nodes, omit interrupt=true/recover=true by default unless interruption/resend is explicitly required. 3. Verify acceptance with worker_model(set) before persisting setPreferredModel to policy-overrides.json. 4. If an invalid preferredModel was written, overwrite with the valid fullId immediately and re-read task_status modelTiers—never downplay an unintended abort just because retry succeeded."
+      ]
+    }
+  ]
+}

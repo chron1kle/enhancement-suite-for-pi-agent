@@ -8,6 +8,7 @@ import {
   type SessionFullscreenOptions,
   type WorkerPanelEntry,
 } from "../src/tui-panel.ts";
+import { getMessages } from "../src/i18n/index.ts";
 import type { DelegationStatusSummary, WorkerBinding, WorkerStatus } from "../src/types.ts";
 
 // All semantic foreground / background tokens declared by the host Theme.
@@ -360,7 +361,11 @@ test("gate banners warning/error/success render alongside the real Editor", asyn
     for (const ch of "/delegation off") h.fullscreen.handleInput!(ch);
     h.fullscreen.handleInput!(ENTER);
     const slashLines = h.fullscreen.render!(80)!;
-    assert.ok(slashLines.join("\n").includes(h.theme.fg("error", `子会话已禁用 slash 命令；请在下方树切回 ${ROOT} 执行`)));
+    const slashMsg = getMessages().tuiBanner.slashDisabled(ROOT);
+    assert.ok(
+      slashLines.join("\n").includes(h.theme.fg("error", slashMsg)) ||
+        plain(slashLines).replace(/\s+/g, " ").includes(slashMsg.replace(/\s+/g, " ")),
+    );
     assertRealEditorBorder(slashLines, h.theme, 80, "slash error banner");
     assert.ok(plain(slashLines).includes("/delegation off"), "draft preserved");
 
@@ -379,7 +384,7 @@ test("gate banners warning/error/success render alongside the real Editor", asyn
     await new Promise((resolve) => setTimeout(resolve, 0));
     assert.deepEqual(h.aborts, ["T-9"]);
     const warningLines = h.fullscreen.render!(40)!;
-    assert.ok(warningLines.join("\n").includes(h.theme.fg("warning", "已中断 child-a 的运行中任务")));
+    assert.ok(warningLines.join("\n").includes(h.theme.fg("warning", getMessages().tuiBanner.abortedTask("child-a"))));
     assertRealEditorBorder(warningLines, h.theme, 40, "warning banner");
     assertRowsWidth(warningLines, 40, "warning banner @40");
   } finally {

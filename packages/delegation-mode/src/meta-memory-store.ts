@@ -28,6 +28,7 @@ import {
   writeSync,
 } from "node:fs";
 import { mkdir, open, readFile, stat, unlink, type FileHandle } from "node:fs/promises";
+import { getMessages, type SupportedLocale } from "./i18n/index.ts";
 import { dirname, join } from "node:path";
 import {
   atomicWriteFile,
@@ -348,51 +349,45 @@ export interface MetaMemoryStoreOptions {
  * Deterministically render the Tier-1 axiom list into the `DAEMON-PLAYBOOK.md` mirror.
  * The rendered length is hard-capped by `MAX_AXIOMS_RENDERED_CHARS`.
  */
-export function renderPlaybookMarkdown(axioms: readonly CoreAxiom[]): string {
+export function renderPlaybookMarkdown(
+  axioms: readonly CoreAxiom[],
+  localeOverride?: SupportedLocale,
+): string {
+  const m = getMessages(localeOverride).metaMemory;
   const revision = computeRevision(axioms);
   const lines: string[] = [];
-  lines.push("# Daemon Playbook（常驻守护实战手册）");
+  lines.push(m.playbookTitle);
   lines.push("");
-  lines.push(
-    `> 本文件由 Tier-1 公理库 \`${META_MEMORY_FILES.axioms}\` 自动渲染镜像（revision ${revision.slice(0, 12)}，共 ${axioms.length} 条），每次 Tier-1 写入后原子重渲染，禁止手改。`,
-  );
-  lines.push(
-    "> 只能经由 `daemon_meta_memory` 工具在 daemon 沙箱内读写；新经验先沉淀 Tier-3 `observations.jsonl`，再提炼 Tier-2 `cases.json`，满足门槛后才晋升 Tier-1。",
-  );
+  lines.push(m.playbookAutoRenderedNote(META_MEMORY_FILES.axioms, revision.slice(0, 12), axioms.length));
+  lines.push(m.playbookSandboxNote);
   lines.push("");
   for (const axiom of axioms) {
     lines.push("---");
     lines.push("");
     lines.push(`## ${axiom.id} — ${axiom.title}`);
     lines.push("");
-    lines.push(`- **领域**：${axiom.domain}`);
-    lines.push(`- **触发条件**：${axiom.trigger}`);
-    lines.push(`- **反触发边界（antiTrigger）**：${axiom.antiTrigger}`);
-    lines.push(`- **真实症状**：${axiom.symptom}`);
-    lines.push(`- **根因**：${axiom.rootCause}`);
-    lines.push("- **规避动作**：");
+    lines.push(`- **${m.domainLabel}**${m.colon}${axiom.domain}`);
+    lines.push(`- **${m.triggerLabel}**${m.colon}${axiom.trigger}`);
+    lines.push(`- **${m.antiTriggerLabel}**${m.colon}${axiom.antiTrigger}`);
+    lines.push(`- **${m.symptomLabel}**${m.colon}${axiom.symptom}`);
+    lines.push(`- **${m.rootCauseLabel}**${m.colon}${axiom.rootCause}`);
+    lines.push(`- **${m.remediationLabel}**${m.colon}`);
     axiom.remediation.forEach((step, index) => {
       lines.push(`  ${index + 1}. ${step}`);
     });
-    if (axiom.remediation.length === 0) lines.push("  （暂无）");
+    if (axiom.remediation.length === 0) lines.push(m.remediationEmpty);
     lines.push(
-      `- **命中统计**：hitCount=${axiom.hitCount} · verifiedSessions=${axiom.verifiedSessions.length} · source=${axiom.source}`,
+      `- **${m.statsLabel}**${m.colon}hitCount=${axiom.hitCount} · verifiedSessions=${axiom.verifiedSessions.length} · source=${axiom.source}`,
     );
     lines.push("");
   }
   lines.push("---");
   lines.push("");
-  lines.push("## 维护约定");
+  lines.push(m.maintenanceHeading);
   lines.push("");
-  lines.push(
-    "- Tier-1 公理必须带非空 `antiTrigger` 反触发边界，渲染总长度硬上限 12_000 字符；超限须先合并/精炼/降级旧公理。",
-  );
-  lines.push(
-    "- 自主晋升（`promoteToAxiom`）须引用满足 `verifiedSessions >= 2 && hitCount >= 3` 的 Tier-2 病例，且每会话 15 分钟最多 1 次；人类授权路径须附非空 `directSteerEvidence`。",
-  );
-  lines.push(
-    "- 观察到的原始事件写入 Tier-3 `observations.jsonl`（滚动上限 500 条），优化提案写入 stateDir 的 `proposals/<id>.md`，不得混入本手册。",
-  );
+  lines.push(m.maintenanceRule1);
+  lines.push(m.maintenanceRule2);
+  lines.push(m.maintenanceRule3);
   lines.push("");
   return lines.join("\n");
 }
@@ -834,18 +829,19 @@ export class MetaMemoryStore {
     revision: string,
     title: string,
   ): UiNotice {
+    const m = getMessages().metaMemory;
     const verb =
       action === "promoteToAxiom"
-        ? "晋升"
+        ? m.axiomSyncVerbPromote
         : action === "updateAxiom"
-          ? "更新"
+          ? m.axiomSyncVerbUpdate
           : action === "demoteAxiom"
-            ? "降级"
-            : "移除";
-    const label = title ? `${axiomId}（${title}）` : axiomId;
+            ? m.axiomSyncVerbDemote
+            : m.axiomSyncVerbRemove;
+    const label = title ? m.axiomSyncLabelWithTitle(axiomId, title) : axiomId;
     return {
-      title: "跨会话公理同步",
-      message: `Tier-1 公理 ${label} 已${verb}（action=${action}，revision=${revision.slice(0, 12)}）。其他窗口将在下一轮自动同步；如已加载旧公理请以最新为准，可用 /axioms list 查看。`,
+      title: m.axiomSyncTitle,
+      message: m.axiomSyncMessage(label, verb, action, revision.slice(0, 12)),
       level: "info",
       dedupeKey: `axiom-sync:${revision}`,
       details: { action, axiomId, revision },

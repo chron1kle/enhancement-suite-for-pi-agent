@@ -6,6 +6,7 @@
  * and cached by `${axiomsRevision}|${casesRevision}` so unchanged revisions produce byte-for-byte
  * identical prompt text (KV-cache friendly).
  */
+import { getMessages } from "./i18n/index.ts";
 import { computeRevision, type CoreAxiom, type MetaCase, type MetaMemoryStore } from "./meta-memory-store.ts";
 
 export const STAGE2_MARKER = "## Stage 2 — Tier-1 核心公理";
@@ -13,12 +14,13 @@ export const STAGE3_MARKER = "## Stage 3 — Tier-2 线索表";
 
 /** Render Stage 2: full Tier-1 axioms with Trigger / Anti-Trigger / RootCause / Remediation. */
 export function renderStage2Axioms(axioms: readonly CoreAxiom[], revision?: string): string {
+  const m = getMessages().daemonPrompt;
   const rev = revision ?? computeRevision(axioms);
   const lines: string[] = [];
-  lines.push(`${STAGE2_MARKER}（core-axioms.json · revision ${rev.slice(0, 12)} · 共 ${axioms.length} 条）`);
+  lines.push(`${STAGE2_MARKER}${m.stage2HeaderSuffix(rev.slice(0, 12), axioms.length)}`);
   lines.push("");
   if (axioms.length === 0) {
-    lines.push("（Tier-1 公理库为空：按 Stage 1 三层经验纪律沉淀 observations → cases → core-axioms。）");
+    lines.push(m.stage2Empty);
     return lines.join("\n");
   }
   for (const axiom of axioms) {
@@ -31,7 +33,7 @@ export function renderStage2Axioms(axioms: readonly CoreAxiom[], revision?: stri
     const remediation = axiom.remediation
       .map((step, index) => `${index + 1}. ${step}`)
       .join(" ");
-    lines.push(`- Remediation: ${remediation || "（暂无）"}`);
+    lines.push(`- Remediation: ${remediation || m.noneYet}`);
     lines.push("");
   }
   return lines.join("\n").trimEnd();
@@ -42,15 +44,14 @@ export function renderStage2Axioms(axioms: readonly CoreAxiom[], revision?: stri
  * per line — NO rootCause and NO remediation leak; the daemon must call `getCase(id)` first.
  */
 export function renderStage3ClueTable(cases: readonly MetaCase[], revision?: string): string {
+  const m = getMessages().daemonPrompt;
   const rev = revision ?? computeRevision(cases);
   const lines: string[] = [];
-  lines.push(`${STAGE3_MARKER}（cases.json · revision ${rev.slice(0, 12)} · 共 ${cases.length} 条）`);
-  lines.push(
-    '以下仅为无处方线索；引用 [C<n>] 发 advisory_steer 前必须先 daemon_meta_memory(action="getCase", id="C<n>") 核实 antiTrigger 与规避动作。',
-  );
+  lines.push(`${STAGE3_MARKER}${m.stage3HeaderSuffix(rev.slice(0, 12), cases.length)}`);
+  lines.push(m.stage3Note);
   lines.push("");
   if (cases.length === 0) {
-    lines.push("（暂无 Tier-2 病例）");
+    lines.push(m.stage3Empty);
     return lines.join("\n");
   }
   for (const item of cases) {
@@ -138,9 +139,7 @@ export function createAdvisorySteerGuard(meta: {
       softRejected.add(id);
       return {
         block: true,
-        reason:
-          `反断章取义守卫：advisory_steer 引用了 [${id}] 但当前 daemon 进程尚未读取该 Tier-2 病例的 antiTrigger 与规避动作。` +
-          `请先调用 daemon_meta_memory(action="getCase", id="${id}") 核实后再发（本次为首次软拒绝，重试或读取后即放行）。`,
+        reason: getMessages().daemonPrompt.advisoryGuardReason(id),
       };
     }
     return undefined;

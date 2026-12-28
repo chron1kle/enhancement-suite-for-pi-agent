@@ -32,6 +32,7 @@ function resetBridgeSpiRegistry(): void {
   delete (globalThis as Record<symbol, unknown>)[Symbol.for("pi.intersession.bridge.v1")];
 }
 import { DelegationModelStrategy } from "../src/model-strategy.ts";
+import { getBuildLocale, getMessages } from "../src/i18n/index.ts";
 import { composeLeafPrompt } from "../src/prompt-composer.ts";
 import { ProxyWebStudioGuard } from "../src/proxy-web-studio-guard.ts";
 import { buildTestPolicy, createTestStrategy } from "./generic-fixture.ts";
@@ -70,13 +71,18 @@ test("M106-T2: /axioms supports structured help/--help/-h and includes help in c
   assert.ok(cmd.description.includes("help"));
   const completions = cmd.getArgumentCompletions("") ?? [];
   assert.ok(completions.some((c) => c.value === "help"), "completions must expose help");
+  const sections =
+    getBuildLocale() === "zh"
+      ? ["【功能简介】", "【语法与子命令】", "【快捷键对照】", "【常用示例】", "【状态限制与注意事项】"]
+      : ["[Overview]", "[Usage & Subcommands]", "[Shortcuts]", "[Examples]", "[Notes & Constraints]"];
   for (const flag of ["help", "--help", "-h"]) {
     const out: string[] = [];
     await cmd.handler(flag, { ui: { notify: (msg) => out.push(msg) } });
     assert.equal(out.length, 1);
-    for (const section of ["【功能简介】", "【语法与子命令】", "【快捷键对照】", "【常用示例】", "【状态限制与注意事项】"]) {
+    for (const section of sections) {
       assert.ok(out[0]!.includes(section), `/axioms ${flag} missing ${section}`);
     }
+    assert.equal(out[0], getMessages().frontstageAxioms.helpText);
   }
 });
 

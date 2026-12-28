@@ -686,7 +686,7 @@ test("ModePolicy.isModelSelectable: roles, backends, custom/hot webToStudioPairs
     // 5. Docs carry concise /delegation model mixer notes.
     for (const doc of ["proxy.md", "README.md"]) {
       const content = readFileSync(join(POLICY_DIR_FOR_TESTS, doc), "utf8");
-      for (const token of ["/delegation model", "Tab", "Enter", "interrupt+recover", "Ctrl+T", "Ctrl+P", "Ctrl+R", "isModelSelectable"]) {
+      for (const token of ["/delegation model", "Tab", "Enter", "interrupt+recover", "Alt+T", "Alt+P", "Alt+R", "isModelSelectable"]) {
         assert.ok(content.includes(token), `${doc} missing ${token}`);
       }
     }

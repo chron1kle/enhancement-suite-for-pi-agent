@@ -30,6 +30,7 @@ const tsxUrl = pathToFileURL(require.resolve("tsx")).href;
 const registerUrl = new URL("./register-target-redirect.mjs", import.meta.url).href;
 const verifyTest = join(ROOT, "scripts", "tests", "target-redirect.test.ts");
 const bundleLoadTest = join(ROOT, "scripts", "tests", "bundle-single-dir-load.test.ts");
+const localePipelineTest = join(ROOT, "scripts", "tests", "locale-pipeline.test.ts");
 
 const selected = PACKAGES.filter((pkg) => {
   if (packageFilters.length === 0) return true;
@@ -84,7 +85,7 @@ try {
     runWithRedirect(pkgDir, testFiles, pkg);
   }
   if (packageFilters.length === 0) {
-    runWithRedirect(ROOT, [verifyTest], "target-redirect verification");
+    runWithRedirect(ROOT, [verifyTest, localePipelineTest], "target-redirect & locale pipeline verification");
     if (existsSync(join(ROOT, "bundle", "package.json"))) {
       runWithRedirect(ROOT, [bundleLoadTest], "bundle single-dir load verification");
     } else {

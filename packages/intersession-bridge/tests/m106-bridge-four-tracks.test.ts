@@ -25,6 +25,7 @@ import delegationPolicyExtension, {
 } from "../src/index.ts";
 import { DelegationIpcServer } from "../src/ipc-server.ts";
 import { ModelMixerOverlay } from "../src/model-mixer-overlay.ts";
+import { getMessages } from "../src/i18n/index.ts";
 import { createPiRpcAdapter } from "../src/runtime-adapter.ts";
 import {
   resetSessionLeaseRegistry,
@@ -309,24 +310,25 @@ test("M10.6 Track 2: unified help/--help/-h, resident allowlist, /unfreeze alias
       await h.commands.get("delegation")!.handler(arg, h.ctx);
     }
     assert.equal(h.sentUserMessages.length, 0, "help and dynamic resident commands must not send user messages");
-    assert.ok(h.notifications.some((n) => n.msg.includes("【功能简介】")));
-    assert.ok(h.notifications.some((n) => n.msg.includes("bind — 帮助")));
+    const m = getMessages();
+    assert.ok(h.notifications.some((n) => n.msg.includes(m.help.labels.intro)));
+    assert.ok(h.notifications.some((n) => n.msg.includes(`bind — ${m.help.labels.help}`)));
 
     // /hold help/--help/-h never pushes into queue.
     for (const arg of ["help", "--help", "-h"]) {
       await h.commands.get("hold")!.handler(arg, h.ctx);
     }
     assert.equal(getBridgeSpiRegistry().getHoldQueueCount(), 0);
-    assert.ok(h.notifications.some((n) => n.msg.includes("/hold — 主会话暂存前置队列帮助")));
+    assert.ok(h.notifications.some((n) => n.msg.includes(m.help.hold[0]!)));
 
     // /freeze help, /unfreeze help, /stop help work in streaming mode without errors.
     assert.ok(h.commands.has("unfreeze"), "/unfreeze alias command must be registered");
     await h.commands.get("freeze")!.handler("--help", h.ctx);
     await h.commands.get("unfreeze")!.handler("-h", h.ctx);
     await h.commands.get("stop")!.handler("help", h.ctx);
-    assert.ok(h.notifications.some((n) => n.msg.includes("/freeze — 软暂停门控帮助")));
-    assert.ok(h.notifications.some((n) => n.msg.includes("/unfreeze — 解除软暂停门控帮助")));
-    assert.ok(h.notifications.some((n) => n.msg.includes("/stop — 优雅/强制暂停活跃 Worker 帮助")));
+    assert.ok(h.notifications.some((n) => n.msg.includes(m.help.freeze[0]!)));
+    assert.ok(h.notifications.some((n) => n.msg.includes(m.help.unfreeze[0]!)));
+    assert.ok(h.notifications.some((n) => n.msg.includes(m.help.stop[0]!)));
 
     // /unfreeze acts as /freeze off when idle and writable.
     h.setIdle(true);

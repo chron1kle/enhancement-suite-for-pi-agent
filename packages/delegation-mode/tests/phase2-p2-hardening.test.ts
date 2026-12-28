@@ -12,6 +12,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { getMessages } from "../src/i18n/index.ts";
 import {DaemonL0Control, DaemonMetaMemory, DaemonPlaybookReadOnlyError, PLAYBOOK_READ_ONLY_GUIDANCE, daemonToolDefinitions} from "../src/daemon-tools.ts";
 import {MetaMemoryStore, computeRevision, renderPlaybookMarkdown, type CoreAxiom, type UiNotice} from "../src/meta-memory-store.ts";
 import { buildTestPolicy, createTestStrategy, normalizeTestAgyModel, testIsFreeQuotaProtectedModel, TEST_ORCHESTRATOR_CHAIN, TEST_LEAF_CHAIN, TEST_DAEMON_CHAIN, TEST_PRIMARY_MODELS, TEST_BACKUP_MODELS, TEST_LEAF_FALLBACK_MODEL, TEST_AGY_PREFERRED_MODEL, TEST_FREE_QUOTA_MODELS, TEST_EXPLICIT_LIGHT_MODEL, TEST_LEGACY_LIGHT_MODEL, TEST_MODEL_DEFAULT_THINKING_LEVELS, TEST_PROFILE_CHAINS, SIBLING_BRIDGE_ROOT, SIBLING_SELF_COMPACTION_ROOT, SIBLING_ENHANCED_TREE_ROOT, SIBLING_BRANCH_MEMORY_ROOT, SIBLING_PACKAGES_ROOT } from "./generic-fixture.ts";
@@ -314,9 +315,10 @@ test("P2-HARDENING-3: demoteAxiom writes Tier-1 before cases.json; failed axiom 
     assert.equal(store.listCases().length, 1);
     assert.equal(store.getPlaybookMarkdown(), renderPlaybookMarkdown(store.listAxioms()));
     assert.equal(notices.length, 1);
-    assert.equal(notices[0]!.title, "跨会话公理同步", "notice title must be single-bracket-free");
+    const syncTitle = getMessages().metaMemory.axiomSyncTitle;
+    assert.equal(notices[0]!.title, syncTitle, "notice title must be single-bracket-free");
     assert.equal(notices[0]!.title.startsWith("["), false);
-    assert.equal(`[${notices[0]!.title}]`, "[跨会话公理同步]");
+    assert.equal(`[${notices[0]!.title}]`, `[${syncTitle}]`);
     assert.equal(notices[0]!.dedupeKey, `axiom-sync:${demoted.revision}`);
   } finally {
     rmSync(root, { recursive: true, force: true });

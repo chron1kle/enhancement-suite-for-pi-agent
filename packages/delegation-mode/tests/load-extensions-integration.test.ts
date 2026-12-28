@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { getBuildLocale, getMessages } from "../src/i18n/index.ts";
 import {buildDelegationModePolicy, type ModePolicy} from "../src/index.ts";
 import { buildTestPolicy, createTestStrategy, normalizeTestAgyModel, testIsFreeQuotaProtectedModel, TEST_ORCHESTRATOR_CHAIN, TEST_LEAF_CHAIN, TEST_DAEMON_CHAIN, TEST_PRIMARY_MODELS, TEST_BACKUP_MODELS, TEST_LEAF_FALLBACK_MODEL, TEST_AGY_PREFERRED_MODEL, TEST_FREE_QUOTA_MODELS, TEST_EXPLICIT_LIGHT_MODEL, TEST_LEGACY_LIGHT_MODEL, TEST_MODEL_DEFAULT_THINKING_LEVELS, TEST_PROFILE_CHAINS, POLICY_EXT_PATH, SIBLING_BRIDGE_ENTRY, SIBLING_SELF_COMPACTION_ENTRY, SIBLING_ENHANCED_TREE_ENTRY, SIBLING_BRANCH_MEMORY_ENTRY, SIBLING_BRIDGE_ROOT, SIBLING_SELF_COMPACTION_ROOT, SIBLING_ENHANCED_TREE_ROOT, SIBLING_BRANCH_MEMORY_ROOT, SIBLING_PACKAGES_ROOT } from "./generic-fixture.ts";
 
@@ -323,15 +324,18 @@ test("real Pi loadExtensions: repeated loads in the same process (/reload idempo
 
     // Verify /axioms help | --help | -h emit structured TUI help without throwing.
     const axiomsCmd = secondReg.commands.get("axioms")!;
+    const helpSections =
+      getBuildLocale() === "zh"
+        ? ["【功能简介】", "【语法与子命令】", "【快捷键对照】", "【常用示例】", "【状态限制与注意事项】"]
+        : ["[Overview]", "[Usage & Subcommands]", "[Shortcuts]", "[Examples]", "[Notes & Constraints]"];
     for (const helpFlag of ["help", "--help", "-h"]) {
       const notices: Array<{ message: string; level?: string }> = [];
       await axiomsCmd.handler(helpFlag, { ui: { notify: (message: string, level?: string) => notices.push({ message, level }) } });
       assert.equal(notices.length, 1, `/axioms ${helpFlag} must emit one notice`);
-      assert.match(notices[0]!.message, /【功能简介】/);
-      assert.match(notices[0]!.message, /【语法与子命令】/);
-      assert.match(notices[0]!.message, /【快捷键对照】/);
-      assert.match(notices[0]!.message, /【常用示例】/);
-      assert.match(notices[0]!.message, /【状态限制与注意事项】/);
+      for (const section of helpSections) {
+        assert.ok(notices[0]!.message.includes(section), `/axioms ${helpFlag} missing ${section}`);
+      }
+      assert.ok(notices[0]!.message === getMessages().frontstageAxioms.helpText);
     }
 
     // Reload a third time in reverse order to verify cross-order reload resilience.

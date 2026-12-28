@@ -48,7 +48,7 @@ When a `ModePolicy` plugin mounts a workflow (such as `/delegation`):
 /delegation unbind <worker> [discard|suspend]
 /delegation discard <worker...|all>
 /delegation model <worker> [get|list [filter]|<model[:thinking]>]
-# Implemented as an interactive multi-session model mixer overlay; /delegation model or Ctrl+Alt+M opens it directly.
+# Implemented as an interactive multi-session model mixer overlay; /delegation model or Ctrl+Alt+M opens it directly (Alt+T thinking / Alt+P pin / Alt+R force recover active pi-rpc child).
 /delegation answer <worker> <answer> [requestId=<id>] [--cancel]
 /delegation direct-steer <worker> <instruction>
 /delegation delete [--confirm]

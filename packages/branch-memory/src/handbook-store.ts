@@ -10,6 +10,7 @@ import {
   hasCompanionChanges,
 } from "./git-sync.ts";
 import { isSessionWritable, readOnlySecondaryMessage } from "./session-lease-guard.ts";
+import { getMessages } from "./i18n/index.ts";
 import { isCompanionInitialized, writeTextFileAtomic } from "./storage.ts";
 import {
   EXPLORATION_TRAIL_COLD_THRESHOLD,
@@ -1318,10 +1319,11 @@ export function buildOfflineSummaryRequestMessage(
 ): UserMessage {
   const parsedCreated = Date.parse(pendingInteraction.createdAt);
   const stableTs = timestamp ?? (Number.isFinite(parsedCreated) ? parsedCreated : 0);
+  const msg = getMessages();
   const text = [
-    "[Offline Memory Summary Request]",
-    `At the very end of your response, append a concise 120-300 char summary of the previous interaction (${pendingInteraction.interactionId}; intent="${pendingInteraction.userIntent}") wrapped in exact XML tags (hidden from display and stripped before persistence):`,
-    `<interaction_summary id="${pendingInteraction.interactionId}">120~300字简明概括上一轮意图、关键改动/文件、核心发现与结论</interaction_summary>`,
+    msg.offlineSummaryHeader,
+    msg.offlineSummaryGuidance(pendingInteraction.interactionId, pendingInteraction.userIntent),
+    `<interaction_summary id="${pendingInteraction.interactionId}">${msg.offlineSummaryTagBody}</interaction_summary>`,
   ].join("\n");
 
   return {

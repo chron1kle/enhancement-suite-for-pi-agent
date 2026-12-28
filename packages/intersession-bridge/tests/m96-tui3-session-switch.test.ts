@@ -16,6 +16,7 @@ import {
   type WorkerPanelEntry,
 } from "../src/tui-panel.ts";
 import type { DelegationStatusSummary, WorkerBinding, WorkerStatus } from "../src/types.ts";
+import { getMessages } from "../src/i18n/index.ts";
 
 const ROOT = "chief-root";
 const UP = "\u001b[A";
@@ -559,14 +560,14 @@ test("TUI 3.0: /slash input is rejected with adjacent banner and draft preserved
     for (const ch of "/delegation off") h.fullscreen.handleInput!(ch);
     h.fullscreen.handleInput!(ENTER);
     const rendered = h.fullscreen.render!(100).join("\n");
-    assert.ok(rendered.includes("子会话已禁用 slash 命令"), "banner next to input explains slash ban");
-    assert.ok(rendered.includes(`切回 ${ROOT} 执行`), "banner names dynamic rootActor");
+    const bannerMsg = getMessages().tuiBanner.slashDisabled(ROOT);
+    assert.ok(rendered.includes(bannerMsg), "banner next to input explains slash ban");
     assert.equal(h.steers.length, 0, "slash never triggers directSteer");
     assert.ok(rendered.includes("/delegation off"), "draft is preserved verbatim");
 
     // Next keystroke clears the banner automatically.
     h.fullscreen.handleInput!("x");
-    assert.equal(h.fullscreen.render!(100).join("\n").includes("子会话已禁用 slash 命令"), false);
+    assert.equal(h.fullscreen.render!(100).join("\n").includes(bannerMsg), false);
   } finally {
     h.fullscreen.dispose!();
   }
@@ -642,7 +643,7 @@ test("TUI 3.0: two-stage Ctrl+C clears draft first, then aborts only the child t
     for (const ch of "draft text") h.fullscreen.handleInput!(ch);
     h.fullscreen.handleInput!(CTRL_C);
     assert.deepEqual(h.aborts, [], "first Ctrl+C only clears draft");
-    assert.equal(h.fullscreen.render!(100).join("\n").includes("已清空当前输入草稿"), true);
+    assert.equal(h.fullscreen.render!(100).join("\n").includes(getMessages().tuiBanner.draftCleared), true);
 
     h.fullscreen.handleInput!(CTRL_C);
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -652,7 +653,7 @@ test("TUI 3.0: two-stage Ctrl+C clears draft first, then aborts only the child t
     h.fullscreen.handleInput!(CTRL_C);
     await new Promise((resolve) => setTimeout(resolve, 0));
     assert.deepEqual(h.aborts, ["T-child"], "no running task -> no second abort");
-    assert.equal(h.fullscreen.render!(100).join("\n").includes("当前子会话无运行中任务"), true);
+    assert.equal(h.fullscreen.render!(100).join("\n").includes(getMessages().tuiBanner.noRunningTask), true);
   } finally {
     h.fullscreen.dispose!();
   }

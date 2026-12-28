@@ -1,0 +1,67 @@
+{
+  "version": 1,
+  "updatedAt": 1798074222901,
+  "revision": "b86d86508474040197015e5d789daf865c2ba981b81d9dcffe114ed24fcf9cc4",
+  "cases": [
+    {
+      "id": "C1",
+      "domain": "context",
+      "signature": "heavy-free_max_single_task_thinking_chain_dominates_ctx_high_water",
+      "symptom": "叶节点以 example-provider/heavy-free:max 执行长程施工，ctx 升至 ~515k/1000k(51%) 高水位，但按「折叠旧任务历史包袱」思路排查后发现单任务 TASK-EXAMPLE-1 独占 75.5%、assistant:thinking 占 61.4%、toolResult 仅 24.0%；压缩后连跑 4 单未在接新单首拍折旧单，未用 stubToolResults，51% 未触及 65% 预警线。",
+      "antiTrigger": "1. agy-cli 单发 CLI 节点；2. daemon 自身上下文（220k 硬兜底独立路径）；3. example-provider 长程会话 ~245k 退化失忆（走 E5）；4. 上下文低于 300k 或尚无高水位实证的节点；5. 实测旧任务遗留占比 >60% 或主因为历史包袱的会话——此类仍按 E3 折叠已结项旧阶段即可，不适用本例的「思维链主导」处方；6. E1 网关 500 [Arg] 提前闭合与 E7 fast-free 思考档 400。",
+      "hitCount": 2,
+      "verifiedSessions": [
+        "orche"
+      ],
+      "createdAt": 1798037925979,
+      "updatedAt": 1798037933833,
+      "rootCause": "heavy-free:max 思考档下单任务的长 assistant:thinking 链（61.4%）与高频工具步数叠加，是当前高水位的主导因素；既有两阶段压缩策略只覆盖已结项旧任务的对话/工具输出折叠，未覆盖当前活跃任务中不断累积的 thinking 块与已闭合回合思维链，且 65% 预警线无法覆盖未越线部分的长期累积。",
+      "remediation": [
+        "1. 定位高水位主因时先按角色（assistant:thinking / toolResult）与任务维度拆解字符构成，不要默认归因于旧任务历史包袱；当单任务 thinking 占比 >50% 时优先处理当前任务的思维链而非只折旧单。",
+        "2. 接新单首拍对已闭合旧任务做增量折叠，避免 row=69/71 压缩后连跑多单未再折旧单导致 24.5% 旧包袱滞留。",
+        "3. 工具结果噪声可按需使用 stubToolResults 清噪；但仍需关注 65% 预警线以下积累（本例 51% 未触及预警线）。",
+        "4. 后续机制探索方向：针对 assistant:thinking 块的专门压缩 / 已闭合回合思维链裁剪机制；以提案形式交上游审阅，daemon 不直接改业务策略。",
+        "5. daemon 仅做只读观察与经验沉淀，不因 51% 水位向节点下发压缩催促或 advisory_steer（叶节点 M9.7 客观水位 HUD 仅 ctx>=65% 才中性提示）。"
+      ]
+    },
+    {
+      "id": "C2",
+      "domain": "architecture-context-pipeline",
+      "signature": "cross_extension_context_filter_applyfolds_role_greedy_cursor_desync_55m_amnesia_loop",
+      "symptom": "前台 proxy 会话在 14:08:13 提交 4 个折叠区间（某次多区间折叠批次）后发生上下文大段蒸发与 ~55 分钟工具循环失忆：Range #3 右边界弹射到尾部合成 user 消息 [Delegation Control Snapshot]，一口吞掉 331~360 条历史消息；模型每步新产生的 assistant(toolCall)+toolResult 都落在该跨度内、下一步立即蒸发，连续 52~55 分钟发往网关的请求体冻结在完全相同的 37 条消息，表现为反复调用 memory_query / worker_history 且思考链声称看不到刚执行的工具结果；[Working Memory] HUD 在 canonical 坐标下统计 unfolded=386，与实际发包 37~53 条严重分裂；错切边界还漏出孤立 OpenAI role:\"tool\"（无 name），经 某 OpenAI 兼容网关转换层 包装为裸空名 functionResponse 粘在折叠块末尾。已由主会话 746 行 JSONL 与本机 某 OpenAI 兼容网关 线级 HTTP 日志 100% 复现（取证样例）。",
+      "antiTrigger": "1. 普通模型网络超时 / 上游 unexpected EOF / E6 瞬态流中断——走原地重试原则，不归因于折叠；2. HTTP 200 语义寒暄失忆退化（E5，example-provider 长程 ~245k）——非折叠游标失步；3. 未启用折叠（folds=0）、无 compact_commit 记录、或折叠区间未跨越被过滤消息的场景——禁止据此建议取消折叠或归因本例；4. 单纯上下文高水位（350k / C1 思维链主导高水位）而无近期轮次蒸发、发包消息数与 HUD unfolded 分裂实证的节点；5. E1 网关 500 [Arg] 三反引号提前闭合；6. agy-cli 单发 CLI 节点与 daemon 自身 220k 硬兜底路径；7. 无多扩展 context 钩子串行过滤/合成尾部消息时，纯 role 贪婪回退虽仍属隐患但不构成本事故完整触发链。",
+      "hitCount": 2,
+      "verifiedSessions": [
+        "proxy"
+      ],
+      "createdAt": 1798040200792,
+      "updatedAt": 1798040210784,
+      "rootCause": "分层多米诺事故链：P0 主因 `自压缩折叠引擎` applyFoldsToMessages 游标失步——canonical（sessionManager）仍含被过滤的 delegation-ui-notice，而 eventMessages 已不含，directAligned（:396-404）在下标 44 失败；代码落入 :431-438 纯 role 贪婪回退，对已消失条目无「跳过」逻辑，而是强行抢占后续第一条同 role 消息并推进 cursor，触发雪崩式游标超前跳变。Range #3 右边界一路弹射到尾部合成 user 消息 [Delegation Control Snapshot]（或后续新到 custom 消息），一口吞掉 331~360 条历史；模型每步新产生的 assistant(toolCall)+toolResult 都落在该跨度内、下一步立即蒸发，导致连续 52~55 分钟发往网关的请求体冻结在完全相同的 37 条消息，表现为重复调用 memory_query/worker_history 的循环失忆。同时 estimateWorkingMemory()（tree-analysis.ts:919-997）在 canonical 坐标下统计 unfolded=386，与实际发包 37~53 条严重分裂；游标失步还把 R2/R3 右边界错切在 assistant(toolCall) 与 toolResult 之间，漏出孤立 OpenAI role:\"tool\"（无 name），经 某 OpenAI 兼容网关转换层 的 OpenAI→Gemini 转换器包装为裸 {\"functionResponse\":{\"name\":\"\",\"response\":{\"result\":\"...\"}}} 粘在折叠块末尾。P1-C 导火索：`daemon-runtime.ts onPatrol` DaemonBridgeObserver.onPatrol 检出叶节点 worker-example ctx=421,948 tokens（>350k）时硬编码 advisorySink(message,\"proxy\") 投递给前台主会话；`通信桥 advisory 投递逻辑` deliverAdvisory 硬编码 caller=manager.getRootActor()，消息以 [Advisory Steer] from=proxy + triggerTurn:true 抢占前台回合，直接诱发 14:08:13 提交 4 个折叠区间（某次多区间折叠批次）。P1-A 放大器：tools.ts / ipc-tools.ts 漏传 raw/limit 给 formatWorkerHistoryText，导致 raw:true && limit<=3 仍截断在 280 字符；展示 [216] 只打 entry.index 而查询只匹配 entry.id。P1-B 放大器：shouldKeepTierAGrace 在同回合第 2 个后续 assistant 步骤起脱壳 worker_history，且 toolResult 末尾自带的 [[retain]] footer 不会被只扫 assistant 文本的 collectIndexedDirectives 识别。",
+      "remediation": [
+        "1. 症状识别优先序：当节点反复发出完全相同/高度雷同的查询工具调用（memory_query / worker_history）、思考链声称看不到刚执行的工具结果、或 HUD unfolded 与实际发包条数严重背离时，优先怀疑「上下文折叠/投影层吞噬近期轮次」，核对 JSONL 折叠区间、eventMessages 与线级请求体，不要盲目切模或误判为模型退化。",
+        "2. 变换引擎硬约束：多扩展串行修改 context 钩子时，任何依赖 sessionManager canonical 视图与 eventMessages 对齐的变换引擎严禁纯 role 贪婪回退与盲目 [minIdx..maxIdx] 整段替换；必须强指纹对齐 + 缺失条目跳过 + 排除运行期合成尾部消息（如 [Delegation Control Snapshot] / custom 消息）+ 强制校验 assistant(toolCall) 与 toolResult 成对不变量，并对折叠后实际发包条数做一致性断言。",
+        "3. 路由与署名修正：onPatrol 350k 高水位提醒不得硬编码投递 proxy，须路由至目标叶节点或其 orchestrator 并保留真实署名；deliverAdvisory 不得硬编码 caller=getRootActor()，避免以 [Advisory Steer] from=proxy + triggerTurn:true 抢占前台回合。后台 orchestrator-example 已启动 P0 + P1(A/B/C) 全套修复（含此两项）。",
+        "4. 次生放大器修复：formatWorkerHistoryText 正确透传 raw/limit；[216] 展示与查询统一 entry.id 口径；Tier A 保留策略覆盖同回合第 2 个后续 assistant 步骤，并让 collectIndexedDirectives 识别 toolResult 末尾自带的 [[retain]] footer。",
+        "5. 线级指纹：孤立 OpenAI role:\"tool\"（无 name）经 某 OpenAI 兼容网关 OpenAI→Gemini 转换器会生成裸 {\"functionResponse\":{\"name\":\"\",\"response\":{\"result\":\"...\"}}} 粘在折叠块末尾，可作为游标失步的网关侧取证特征。",
+        "6. daemon 立场：本例仅作跨会话架构迭代参考经验沉淀至 Tier-2/Tier-3，不晋升 Tier-1 Core Axiom、不改模型策略覆盖、不发 advisory_steer，不扩大 daemon 常规运行时职责。"
+      ]
+    },
+    {
+      "id": "C3",
+      "domain": "daemon-tool-discipline",
+      "signature": "daemon_worker_model_set_used_display_name_instead_of_fullid_interrupted_active_orchestrator",
+      "symptom": "worker_model(set) 返回 'Model not found: <provider>/<display-name>'（如 example-provider/light-slot），同批 setPreferredModel 把非法 ID 写入本地 preferredModel 链；携带 interrupt=true/recover=true 且节点 isStreaming 时中止在途 LLM 请求造成一次执行中断，随后正确 fullId 重试虽成功但任务已被打断。",
+      "antiTrigger": "1. 目标模型 fullId 已由 worker_model(list) 的 fullId/id 字段逐字节核对且与目标节点匹配；2. 仅做只读 worker_model(list|get) 或 advisory_steer 提醒，未下发切模/覆盖；3. agy-cli 信任豁免节点（不切模、不直发）；4. 节点已 offline(discarded) 或 idle 且无在途流，仅做会话热切恢复；5. QUOTA_EXHAUSTED_HALTED 挂起态（禁止切模）。",
+      "hitCount": 1,
+      "verifiedSessions": [
+        "daemon-session-example"
+      ],
+      "createdAt": 1798074222901,
+      "updatedAt": 1798074222901,
+      "rootCause": "worker_model(list) 每条模型同时含 provider / id / fullId / name 四字段；example-provider 条目 id='light-slot-studio'、fullId='example-provider/light-slot-studio'，而 name='light-slot' 仅为显示别名。daemon 凭名称和文案使用了 name 而非 fullId，并在未确认在途流状态的情况下组合了 interrupt=true/recover=true 与 setPreferredModel 覆盖写。",
+      "remediation": [
+        "1. 任何 worker_model(action=set) 与 daemon_l0_control(setPreferredModel) 之前，必须先 worker_model(action=list, worker=<target>)，并以返回条目的 fullId（或 provider + '/' + id）逐字节核对，禁止使用 name 显示名或仅凭公理/文案中的模型短名推断 ID。2. 对 isStreaming / waiting_llm 的业务节点，默认不携带 interrupt=true/recover=true，先确认确有挂起或报错需要中断；仅在明确需要中断重发时启用。3. 先用 worker_model(set) 验证 fullId 被宿主接受，再写 setPreferredModel 覆盖，避免把非法 ID 固化进 policy-overrides.json。4. 若已写入非法 preferredModel，立即以合法 fullId 覆盖修正并回读 task_status 的 modelTiers 确认；不因后续重试成功而淡化已发生的一次执行中断。"
+      ]
+    }
+  ]
+}

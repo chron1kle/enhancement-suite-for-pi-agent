@@ -235,7 +235,7 @@ test("M10.3 A-2: context_guidance wakeIdle wakes only eligible idle workers, wit
     assert.equal(wake.caller, "orch");
     assert.equal(h.leaf.promptCalls.length, 1);
     assert.match(h.leaf.promptCalls[0]!, /^\[Housekeeping Context Guidance from orch\]/);
-    assert.match(h.leaf.promptCalls[0]!, /t1 结单内务整备/);
+    assert.match(h.leaf.promptCalls[0]!, /t1 (结单内务整备|settlement housekeeping)/);
     assert.match(h.leaf.promptCalls[0]!, /prior phase logs/);
     assert.match(h.leaf.promptCalls[0]!, /keep contract/);
     assert.match(h.leaf.promptCalls[0]!, /idle/);

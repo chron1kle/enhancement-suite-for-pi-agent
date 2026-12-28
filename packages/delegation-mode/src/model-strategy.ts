@@ -977,7 +977,7 @@ const HTTP_CODE_PATTERNS: readonly RegExp[] = [
   /\bstatus(?:[\s_]+code|code)?\s+([45]\d{2})(?!\s*(?:ms|s|sec|seconds|m|min|kb|mb|gb|bytes|tokens|chars)\b)\b/gi,
   /"status(?:_?code)?"\s*:\s*([45]\d{2})\b/gi,
   /(?:"(?:error_?)?code"|\b(?:error_?)?code)\s*[:=]\s*([45]\d{2})(?!\s*(?:ms|s|sec|seconds|m|min|kb|mb|gb|bytes|tokens|chars)\b)\b/gi,
-  /(?:返回|状态码|错误码)\s*[:：=]?\s*([45]\d{2})\b/gi,
+  /(?:返回|状态码|错误码|returned|status\s+code|error\s+code)\s*[:：=]?\s*([45]\d{2})\b/gi,
   /(?:\bapi\s*error|\bgateway(?:\s*error)?|\bupstream(?:\s*error)?)\s*[:(\s]\s*([45]\d{2})\b/gi,
   /\b(400|401|402|403|404|408|409|413|422|425|429|500|502|503|504|507|508|52[0-9])\b(?=\s+(?:bad\s+request|unauthorized|payment\s+required|forbidden|not\s+found|request\s+timeout|timeout|conflict|payload\s+too\s+large|unprocessable|too\s+early|too\s+many\s+requests|rate\s+limit|internal\s+server|bad\s+gateway|service\s+unavailable|gateway\s+timeout|origin|cloudflare|web\s+server|connection\s+timed\s+out|a\s+timeout\s+occurred|ssl|site|error|failed))/gi,
   // Bare status code followed by a colon + JSON/text payload, e.g. `502: {"message":"..."}`.
@@ -1083,7 +1083,7 @@ export function resolveThinkingDowngradeOnError(
 export const QUOTA_OR_BILLING_EXHAUSTED_PATTERNS: readonly RegExp[] = [
   // --- HTTP 402 / payment required (strict status-code context only; a bare 402 number is not enough) ---
   /\b(?:http(?:\/[\d.]+)?|status(?:[\s_]+code|code)?|(?:error_?)?code)\s*[:\/=]?\s*402\b(?!\s*(?:ms|s|sec|seconds|m|min|kb|mb|gb|bytes|tokens|chars)\b)/i,
-  /(?:返回|状态码|错误码)\s*[:：=]?\s*402\b/,
+  /(?:返回|状态码|错误码|returned|status\s+code|error\s+code)\s*[:：=]?\s*402\b/i,
   /\bpayment\s+required\b/i,
   // --- quota exhaustion (status verb required; a bare "quota" word is not enough) ---
   /\bquota[\s_-]*(?:exceeded|exhausted|depleted|reached|limit|insufficient)\b/i,
@@ -1109,10 +1109,12 @@ export const QUOTA_OR_BILLING_EXHAUSTED_PATTERNS: readonly RegExp[] = [
   /\bout\s+of\s+(?:balance|credits?)\b/i,
   /\bcredits?\s+(?:exhausted|depleted|used\s+up)\b/i,
   /\b(?:usage|quota)\s+(?:limit\s+)?(?:reached|exhausted)\b/i,
-  // --- Chinese: exhaustion status word required next to the noun (no bare 额度|配额) ---
+  // --- Bilingual (Chinese + English) exhaustion phrases (no bare 额度|配额|quota) ---
   /(?:免费)?(?:额度|配额|次数).{0,10}(?:用尽|耗尽|用完|已用完|不足|超限|达到上限|上限|已满|不够|为\s*0|归零)/,
   /(?:用尽|耗尽|用完|不足|超限|无剩余).{0,6}(?:免费)?(?:额度|配额|次数)/,
   /余额不足/,
+  /(?:free\s+)?(?:allowance|requests?|tokens?|limit).{0,12}(?:exhausted|depleted|used\s+up|exceeded|reached|zero)/i,
+  /(?:insufficient|no\s+remaining)\s+(?:free\s+)?(?:allowance|balance|credits?|funds?|quota)/i,
 ];
 
 /** Compile extra quota-exhaustion regex sources safely (invalid or oversized patterns ignored). */

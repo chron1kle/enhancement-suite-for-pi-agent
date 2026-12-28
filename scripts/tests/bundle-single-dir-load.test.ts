@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import test from "node:test";
@@ -51,9 +51,27 @@ test("bundle/ single-directory static assets and hygiene", () => {
     "delegation-mode/dist/daemon/meta-memory/DAEMON-PLAYBOOK.md",
     "enhanced-tree/dist/prune-cli.js",
     ...EXPECTED_PACKAGES.map((pkg) => `${pkg}/dist/index.js`),
+    ...EXPECTED_PACKAGES.map((pkg) => `${pkg}/dist/locale.json`),
   ];
   for (const rel of requiredAssets) {
     assert.ok(existsSync(join(BUNDLE_DIR, rel)), `missing required bundle asset: bundle/${rel}`);
+  }
+
+  const rootPkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
+  const bundlePkg = JSON.parse(readFileSync(join(BUNDLE_DIR, "package.json"), "utf8"));
+  assert.equal(bundlePkg.version, "0.10.2", "bundle/package.json version must be 0.10.2");
+  assert.equal(bundlePkg.version, rootPkg.version, "bundle version must match root package.json");
+  assert.ok(
+    bundlePkg.piSuiteLocale === "en" || bundlePkg.piSuiteLocale === "zh",
+    `bundle/package.json piSuiteLocale must be en|zh (got ${String(bundlePkg.piSuiteLocale)})`,
+  );
+  for (const pkg of EXPECTED_PACKAGES) {
+    const localeMeta = JSON.parse(readFileSync(join(BUNDLE_DIR, pkg, "dist", "locale.json"), "utf8"));
+    assert.equal(
+      localeMeta.locale,
+      bundlePkg.piSuiteLocale,
+      `bundle/${pkg}/dist/locale.json must match bundle piSuiteLocale`,
+    );
   }
 
   const { files, dirs } = collectEntries(BUNDLE_DIR);
@@ -69,6 +87,9 @@ test("bundle/ single-directory static assets and hygiene", () => {
     (f) => f === "runtime-state.json" || f.endsWith("/runtime-state.json") || f.endsWith(".jsonl"),
   );
   assert.deepEqual(runtimeFiles, [], `bundle/ must not contain runtime state files: ${runtimeFiles.join(", ")}`);
+
+  const localesDirs = dirs.filter((d) => d === "locales" || d.endsWith("/locales"));
+  assert.deepEqual(localesDirs, [], `bundle/ must not contain redundant locales/ dirs: ${localesDirs.join(", ")}`);
 });
 
 test("discoverAndLoadExtensions loads all 5 extensions cleanly from bundle/", async () => {

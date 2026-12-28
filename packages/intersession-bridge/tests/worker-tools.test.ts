@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { formatAskUserTitle, parseAskUserTitle, registerWorkerTools } from "../src/worker-tools.ts";
+import { getMessages } from "../src/i18n/index.ts";
 
 type AnyTool = {
   name: string;
@@ -71,7 +72,7 @@ test("ask_user encodes the question and returns the verbatim native UI answer", 
   assert.equal(result.details.answer, "Choose B");
   assert.equal(result.details.method, "select");
   assert.ok(captured?.title.startsWith("[ask_user][urgency=high][freeText] Which approach?"));
-  assert.equal(captured?.options.at(-1)?.includes("自由文本"), true);
+  assert.equal(captured?.options.at(-1)?.includes(getMessages().workerTools.freeTextSuffix.trim()), true);
   assert.deepEqual(parseAskUserTitle(formatAskUserTitle("Q?", { urgency: "high" })), {
     question: "Q?",
     urgency: "high",

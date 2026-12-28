@@ -437,7 +437,7 @@ describe("M10.6 Track 1: structured task archive HUD and archiveTasks fast path"
     await h.runCommand("self-compact", "help");
     const help = h.notifications.at(-1)!.message;
     assert.match(help, /Self-Compaction \(\/self-compact\)/);
-    assert.match(help, /Syntax: \/self-compact/);
+    assert.match(help, /Syntax: \/self-compact|语法：\/self-compact/);
     for (const flag of ["--help", "-h"]) {
       h.notifications.length = 0;
       await h.runCommand("self-compact", flag);

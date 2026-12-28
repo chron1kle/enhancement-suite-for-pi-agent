@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { getBuildLocale, getMessages } from "../src/i18n/index.ts";
 import delegationModePolicyExtension, {BRIDGE_SPI_SYMBOL, buildDelegationModePolicy, getOrCreateBridgeSpiRegistry, type BridgeHost, type UiNotice} from "../src/index.ts";
 import {MetaMemoryStore, renderPlaybookMarkdown, computeRevision} from "../src/meta-memory-store.ts";
 import {DaemonPromptAssembler, STAGE2_MARKER, STAGE3_MARKER, extractCaseCitations, renderStage2Axioms, renderStage3ClueTable} from "../src/daemon-prompt.ts";
@@ -211,7 +212,7 @@ test("PROMPT-STAGES: renderers are deterministic and citation extraction normali
     }
     assert.equal(renderStage2Axioms(axioms), renderStage2Axioms(axioms));
     assert.equal(renderStage3ClueTable([]), renderStage3ClueTable([]));
-    assert.match(renderStage3ClueTable([]), /暂无 Tier-2 病例/);
+    assert.ok(renderStage3ClueTable([]).includes(getMessages().daemonPrompt.stage3Empty));
     assert.deepEqual(extractCaseCitations("参考 [C1] 与 [c2]，再看 [C1]"), ["C1", "C2"]);
     assert.deepEqual(extractCaseCitations("no citations here"), []);
     assert.deepEqual(extractCaseCitations("E1 is an axiom, not a case"), []);
@@ -411,8 +412,9 @@ test("PROMPT-FRONTSTAGE: revision change emits one deduplicated [跨会话公理
         assert.equal(mutation.notice.reason, "ipc_env_unset", "no IPC env -> notice is non-fatal");
 
         before({ systemPrompt: "x" });
-        assert.equal(notices.length, 1, "one [跨会话公理同步] notice on revision change");
-        assert.equal(notices[0]!.title, "跨会话公理同步");
+        const syncTitle = getMessages().frontstageAxioms.syncNoticeTitle;
+        assert.equal(notices.length, 1, `one [${syncTitle}] notice on revision change`);
+        assert.equal(notices[0]!.title, syncTitle);
         assert.equal(notices[0]!.level, "info");
         assert.equal(notices[0]!.dedupeKey, `axiom-sync:${mutation.revision}`);
         assert.equal((notices[0]!.details as any).revision, mutation.revision);
@@ -513,14 +515,15 @@ test("PROMPT-AXIOMS-CMD: /axioms list|show|demote|remove with Tab completions an
         assert.match(shown, /Remediation:/);
 
         // unknown / missing ids are reported as notices, not throws
+        const fm = getMessages().frontstageAxioms;
         await spec.handler("show E99", ctx);
-        assert.match(outputs.at(-1)!.message, /未找到公理 E99/);
+        assert.equal(outputs.at(-1)!.message, fm.showNotFound("E99"));
         await spec.handler("show", ctx);
-        assert.match(outputs.at(-1)!.message, /用法/);
+        assert.equal(outputs.at(-1)!.message, fm.showUsage);
 
         // demote E5 -> back into Tier-2 cases.json, playbook re-rendered without E5.
         await spec.handler("demote E5", ctx);
-        assert.match(outputs.at(-1)!.message, /降级/);
+        assert.match(outputs.at(-1)!.message, getBuildLocale() === "zh" ? /降级/ : /demoted/i);
         const store = new MetaMemoryStore({ metaMemoryDir: metaDir });
         const remaining = store.listAxioms().map((a) => a.id);
         assert.deepEqual(remaining, expectedAxiomIds.filter((id) => id !== "E5"));
@@ -537,7 +540,7 @@ test("PROMPT-AXIOMS-CMD: /axioms list|show|demote|remove with Tab completions an
 
         // remove E4 -> gone from core-axioms.json.
         await spec.handler("remove E4", ctx);
-        assert.match(outputs.at(-1)!.message, /删除/);
+        assert.match(outputs.at(-1)!.message, getBuildLocale() === "zh" ? /删除/ : /removed/i);
         const afterRemove = store.listAxioms().map((a) => a.id);
         assert.deepEqual(afterRemove, expectedAxiomIds.filter((id) => id !== "E5" && id !== "E4"));
         assert.equal(
@@ -547,7 +550,8 @@ test("PROMPT-AXIOMS-CMD: /axioms list|show|demote|remove with Tab completions an
 
         // Unknown subcommand: warning notice.
         await spec.handler("bogus", ctx);
-        assert.match(outputs.at(-1)!.message, /未知子命令/);
+        assert.equal(outputs.at(-1)!.message, getMessages().frontstageAxioms.unknownSubcommand("bogus"));
+        assert.ok(getBuildLocale() === "en" || getBuildLocale() === "zh");
 
         // Zero LLM tokens: the command never sends a user message / triggers a turn.
         assert.deepEqual(fake.sent, []);

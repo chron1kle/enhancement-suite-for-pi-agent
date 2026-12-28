@@ -122,7 +122,7 @@ export function classifyCommonError(rawError: unknown): ClassifiedError {
 
   if (
     /\b429\b|\b402\b/.test(lower) ||
-    /rate[\s_-]?limit|too many requests|quota|insufficient[\s_-]?quota|resource[\s_-]?exhausted|daily[\s_-]?limit|free[\s_-]?tier|billing[\s_-]?limit|credit[\s_-]?balance|payment[\s_-]?required|额度|配额/.test(lower)
+    /rate[\s_-]?limit|too many requests|quota|insufficient[\s_-]?quota|resource[\s_-]?exhausted|daily[\s_-]?limit|free[\s_-]?tier|billing[\s_-]?limit|credit[\s_-]?balance|payment[\s_-]?required|insufficient[\s_-]?credits|quota[\s_-]?exceeded|usage[\s_-]?limit|out[\s_-]?of[\s_-]?credits|exhausted[\s_-]?quota|额度|配额|余额不足|额度已用尽|配额不足/.test(lower)
   ) {
     return make("RATE_LIMIT", true);
   }

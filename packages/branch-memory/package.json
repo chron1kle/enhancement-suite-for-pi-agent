@@ -1,6 +1,6 @@
 {
   "name": "pi-branch-memory-extension",
-  "version": "0.10.1",
+  "version": "0.10.2",
   "type": "module",
   "description": "Branch-synchronized offline MEMORY, inline summary extraction, and live HANDBOOK editor extension for Pi Agent",
   "license": "MIT",

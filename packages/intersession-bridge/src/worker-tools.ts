@@ -6,10 +6,10 @@ import {
   STW_STOP_POLL_INTERVAL_MS,
   type StwStopController,
 } from "./stw-stop.ts";
+import { getMessages } from "./i18n/index.ts";
 import type { ManagedBackgroundJob } from "./types.ts";
 
 const ASK_USER_PREFIX = "[ask_user]";
-const FREE_TEXT_SUFFIX = " (自由文本)";
 
 export function parseWorkerToolsEnv(env: Record<string, string | undefined> = process.env): string[] {
   const raw = env.PI_DELEGATION_WORKER_TOOLS;
@@ -192,8 +192,9 @@ export function registerWorkerTools(
     while (pendingWakeups.length > 0) {
       const job = pendingWakeups.shift()!;
       const label = job.label ? `${job.label} (${job.id})` : job.id;
+      const m = getMessages().workerTools;
       pi.sendUserMessage(
-        `[后台任务完成] ${label} exit=${job.exitCode ?? "unknown"} log=${job.logPath}。如需查看输出，请使用 bg_status(jobId: "${job.id}")。`,
+        m.backgroundJobDone(label, job.id, job.exitCode, job.logPath),
         { deliverAs: "followUp" },
       );
     }
@@ -267,8 +268,9 @@ export function registerWorkerTools(
         const allowFreeText = params.allowFreeText === true;
         const title = formatAskUserTitle(question, { urgency, allowFreeText });
         const method = opts.length > 0 ? "select" : "input";
+        const freeTextSuffix = getMessages().workerTools.freeTextSuffix;
         const displayOptions = allowFreeText
-          ? [...opts, `${FREE_TEXT_SUFFIX}（可直接回复任意文本）`]
+          ? [...opts, `${freeTextSuffix}${getMessages().workerTools.freeTextHint}`]
           : opts;
 
         try {

@@ -118,7 +118,7 @@ test("CG-2: context_guidance tool and delegate_task(contextGuidance) enforce str
   });
   const lastPrompt = baseMock.promptCalls.at(-1) ?? "";
   assert.match(lastPrompt, /\[Advisory Context Guidance from orch\]/);
-  assert.match(lastPrompt, /自主裁决权/);
+  assert.match(lastPrompt, /(自主裁决权|own judgment)/);
   assert.match(lastPrompt, /earlier scratch diff/);
   assert.match(lastPrompt, /target file list/);
 
@@ -175,8 +175,8 @@ test("CG-3: M10.1 minor fixes — forceRecover syncs overlay this.pin and unpinn
     done: () => {},
   });
 
-  // Trigger Ctrl+R forceRecover (`\x12`), which flips `pinned` to false in getData(), then Enter (`\r`) to inspect `this.pin`.
-  overlay.handleInput("\x12");
+  // Trigger Alt+R forceRecover (`\x1br`), which flips `pinned` to false in getData(), then Enter (`\r`) to inspect `this.pin`.
+  overlay.handleInput("\x1br");
   await new Promise((r) => setTimeout(r, 20));
   overlay.handleInput("\r");
   await new Promise((r) => setTimeout(r, 20));

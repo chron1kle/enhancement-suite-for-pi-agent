@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { getBuildLocale, getMessages } from "../src/i18n/index.ts";
 import {LEAF_PROMPT_BLOCKS, PROMPT_BLOCK_FILES, composeLeafPrompt, isLeafPromptBackend, isLeafPromptProfile, resolveLeafSystemPrompt, type LeafPromptBackend, type LeafPromptProfile} from "../src/prompt-composer.ts";
 import {buildDelegationModePolicy} from "../src/index.ts";
 import { buildTestPolicy, createTestStrategy, normalizeTestAgyModel, testIsFreeQuotaProtectedModel, TEST_ORCHESTRATOR_CHAIN, TEST_LEAF_CHAIN, TEST_DAEMON_CHAIN, TEST_PRIMARY_MODELS, TEST_BACKUP_MODELS, TEST_LEAF_FALLBACK_MODEL, TEST_AGY_PREFERRED_MODEL, TEST_FREE_QUOTA_MODELS, TEST_EXPLICIT_LIGHT_MODEL, TEST_LEGACY_LIGHT_MODEL, TEST_MODEL_DEFAULT_THINKING_LEVELS, TEST_PROFILE_CHAINS, SIBLING_BRIDGE_ROOT, SIBLING_SELF_COMPACTION_ROOT, SIBLING_ENHANCED_TREE_ROOT, SIBLING_BRANCH_MEMORY_ROOT, SIBLING_PACKAGES_ROOT } from "./generic-fixture.ts";
@@ -36,7 +37,11 @@ process.once("exit", () => {
 
 const TESTS_DIR = dirname(fileURLToPath(import.meta.url));
 const POLICY_DIR = dirname(TESTS_DIR);
-const readDoc = (name: string): string => readFileSync(join(POLICY_DIR, name), "utf8");
+const BUILD_LOCALE = getBuildLocale();
+const readDoc = (name: string): string => {
+  const localized = join(POLICY_DIR, "locales", BUILD_LOCALE, name);
+  return readFileSync(existsSync(localized) ? localized : join(POLICY_DIR, name), "utf8");
+};
 
 const PROFILES: readonly LeafPromptProfile[] = ["worker", "read-only"];
 const BACKENDS: readonly LeafPromptBackend[] = ["pi-rpc", "agy-cli"];
@@ -76,12 +81,20 @@ const M97_HUD_TOKENS = [
   ">= 500k tok",
   "warning=limited headroom for new output",
 ] as const;
-const M97_ANCHOR_TOKENS = [
-  "最新一轮活跃 `[TASK-PROMPT]`（含 `[Task #...]` 任务头）",
-  "所有显式 `[ANCHOR]` 条目",
-  "开放回合尾部 K=4",
-  "仅对历史已结算旧任务的 `[TASK-PROMPT]` 自动松绑",
-] as const;
+const M97_ANCHOR_TOKENS =
+  BUILD_LOCALE === "zh"
+    ? ([
+        "最新一轮活跃 `[TASK-PROMPT]`（含 `[Task #...]` 任务头）",
+        "所有显式 `[ANCHOR]` 条目",
+        "开放回合尾部 K=4",
+        "仅对历史已结算旧任务的 `[TASK-PROMPT]` 自动松绑",
+      ] as const)
+    : ([
+        "latest active `[TASK-PROMPT]` (including `[Task #...]` headers)",
+        "explicit `[ANCHOR]` entries",
+        "trailing K=4",
+        "settled historical `[TASK-PROMPT]` headers release automatically",
+      ] as const);
 const DELEGATION_LEAKAGE = [
   /\/delegation/i,
   /\bproxy\b/i,
@@ -192,11 +205,14 @@ test("M97-MOD-3: buildDelegationModePolicy registers resolveSystemPrompt hook an
     tools: ["read", "grep", "find", "ls"],
   };
   const roAgyResolved = policy.resolveSystemPrompt!(ctx) as { content: string };
+  const pm = getMessages().promptComposer;
   assert.ok(roAgyResolved.content.startsWith(composeLeafPrompt("read-only", "agy-cli", ctx).content.trimEnd()));
-  assert.ok(roAgyResolved.content.includes("## 当前运行配置卡（快照冻结）"));
-  assert.equal(roAgyResolved.content.includes("免费互备池"), false);
-  const orchResolved = policy.resolveSystemPrompt!({ ...ctx, profile: "orchestrator", backend: "pi-rpc" });
-  assert.ok(orchResolved && typeof orchResolved === "object" && "content" in orchResolved && String(orchResolved.content).includes("上游委托方"));
+  assert.ok(roAgyResolved.content.includes(pm.cardTitle));
+  assert.equal(roAgyResolved.content.includes(pm.freeTierPoolLeaf), false);
+  const localizedDir = join(POLICY_DIR, "locales", BUILD_LOCALE);
+  const orchResolved = policy.resolveSystemPrompt!({ ...ctx, profileDir: localizedDir, profile: "orchestrator", backend: "pi-rpc" });
+  const orchMarker = BUILD_LOCALE === "zh" ? "上游委托方" : "upstream requester";
+  assert.ok(orchResolved && typeof orchResolved === "object" && "content" in orchResolved && String(orchResolved.content).includes(orchMarker));
   assert.equal(policy.topology.profiles.worker?.promptFile, "worker.md");
   assert.equal(policy.topology.profiles.orchestrator?.promptFile, "orchestrator.md");
   assert.equal(policy.frontstagePromptFile, "proxy.md");
@@ -218,7 +234,14 @@ test("M97-CONTRACT-1: agy-cli leaf prompts have 100% zero Pi-only tool literals"
       assert.equal(content.includes(tool), false, `(agy-cli, ${profile}) must not mention ${tool}`);
     }
     assert.equal(content.includes("[[retain:"), false, `(agy-cli, ${profile}) no Pi retain directive`);
-    assert.ok(content.includes("不挂载任何 Pi 专属工具"), `(agy-cli, ${profile}) self-contained notice`);
+    assert.ok(
+      content.includes(
+        BUILD_LOCALE === "zh"
+          ? "不挂载任何 Pi 专属工具"
+          : "No Pi-specific tools or mechanisms are mounted",
+      ),
+      `(agy-cli, ${profile}) self-contained notice`,
+    );
     assert.ok(content.includes("EXTRA"), `(agy-cli, ${profile}) EXTRA discipline`);
     assert.equal(content.includes("[Branch Handbook]"), false, `(agy-cli, ${profile}) no tail handbook`);
     assert.equal(content.includes("[Steer from Daemon]"), false, `(agy-cli, ${profile}) no daemon steer`);
@@ -233,35 +256,43 @@ test("M97-CONTRACT-2: read-only leaf prompts strip write/construction tool liter
     for (const tool of ["edit", "write", "bash", "ask_user", "bg_run", "bg_status", "bg_stop"]) {
       assert.equal(content.includes(`\`${tool}\``), false, `(read-only, ${backend}) must not list ${tool}`);
     }
-    assert.ok(content.includes("只读审计与调研主责"), `(read-only, ${backend}) audit role`);
-    assert.ok(content.includes("绝不代写施工"), `(read-only, ${backend}) no construction`);
+    assert.ok(
+      content.includes(
+        BUILD_LOCALE === "zh" ? "只读审计与调研主责" : "Read-Only Audit & Research Mandate",
+      ),
+      `(read-only, ${backend}) audit role`,
+    );
+    assert.ok(
+      content.includes(
+        BUILD_LOCALE === "zh" ? "绝不代写施工" : "Never implement changes",
+      ),
+      `(read-only, ${backend}) no construction`,
+    );
   }
 });
 
 test("M97-CONTRACT-3: pi-rpc leaf prompts carry M9.4/M9.5/M9.7 contracts and zero obsolete text", () => {
   for (const profile of PROFILES) {
     const content = composeLeafPrompt(profile, "pi-rpc").content;
+    const localeTokens =
+      BUILD_LOCALE === "zh"
+        ? ["60s 冷却", "5 次/任务", "2 次", "compact_commit` 的 `stubToolResults`", "四类情景", "立新基线", "返工接续"]
+        : ["60s cooldown", "5 per task", "**2**", "compact_commit({ stubToolResults })", "Four-Scenario", "new baseline", "rework continuation"];
     for (const token of [
       "session_report",
       "mode=\"memo\"",
-      "60s 冷却",
-      "5 次/任务",
       "monitor_ack",
       "monitor_request",
       "180s",
-      "2 次",
       "Global",
       "Local",
       ...M97_HUD_TOKENS,
       ...M97_ANCHOR_TOKENS,
       "stubToolResults",
-      "compact_commit` 的 `stubToolResults`",
       "allowFullFold: true",
-      "四类情景",
-      "立新基线",
-      "返工接续",
       "EXTRA",
       "[Steer from Daemon]",
+      ...localeTokens,
     ]) {
       assert.ok(content.includes(token), `(pi-rpc, ${profile}) missing ${token}`);
     }
@@ -288,7 +319,12 @@ test("M97-CONTRACT-4: worker.md zero delegation control plane leakage & zero obs
   for (const token of ["K=4", "[ANCHOR]", "[TASK-PROMPT]", "stubToolResults", "allowFullFold", "Working Memory", "Outline", ...M97_HUD_TOKENS, ...M97_ANCHOR_TOKENS]) {
     assert.ok(worker.includes(token), `worker.md missing ${token}`);
   }
-  assert.ok(worker.includes("compact_commit` 的 `stubToolResults`"), "worker.md stubToolResults ownership");
+  assert.ok(
+    worker.includes(
+      BUILD_LOCALE === "zh" ? "compact_commit` 的 `stubToolResults`" : "compact_commit({ stubToolResults })",
+    ),
+    "worker.md stubToolResults ownership",
+  );
   assert.equal(worker.includes("worker_history"), false, "worker.md must not claim worker_history");
   assert.equal(worker.includes("[Branch Handbook]"), false, "worker.md must not claim [Branch Handbook]");
   for (const obsolete of OBSOLETE_M97_LITERALS) {
@@ -302,23 +338,22 @@ test("M97-CONTRACT-4: worker.md zero delegation control plane leakage & zero obs
 
 test("M97-BOARD-1: orchestrator.md enforces Core Roster / Ephemeral Probe, HANDBOOK table and continuity disclosure", () => {
   const orchestrator = readDoc("orchestrator.md");
+  const localeTokens =
+    BUILD_LOCALE === "zh"
+      ? ["开局立藩", "《管辖疆域与团队编制表》", "返工接续", "同域新单且前序已封板", "全新基线", "四类情景"]
+      : ["Founding the Department", "Territory & Roster Table", "Rework continuation", "Same-domain new task with prior closed", "Fresh baseline", "Four-scenario"];
   for (const token of [
     "Core Roster",
     "Ephemeral Probe",
-    "开局立藩",
-    "《管辖疆域与团队编制表》",
     "HANDBOOK.md",
     "[Branch Handbook]",
     "delegate_task(scope)",
-    "返工接续",
-    "同域新单且前序已封板",
-    "全新基线",
     "24",
     "discard",
     "idle",
     ...M97_HUD_TOKENS,
     ...M97_ANCHOR_TOKENS,
-    "四类情景",
+    ...localeTokens,
   ]) {
     assert.ok(orchestrator.includes(token), `orchestrator.md missing ${token}`);
   }
@@ -331,36 +366,45 @@ test("M97-BOARD-1: orchestrator.md enforces Core Roster / Ephemeral Probe, HANDB
 });
 
 test("M97-DOCS-1: proxy.md / README.md / daemon.md align M9.4~M9.7 and agy-cli next_turn silent switch", () => {
+  const ZH_ANCHOR_TOKENS = [
+    "最新一轮活跃 `[TASK-PROMPT]`（含 `[Task #...]` 任务头）",
+    "所有显式 `[ANCHOR]` 条目",
+    "开放回合尾部 K=4",
+    "仅对历史已结算旧任务的 `[TASK-PROMPT]` 自动松绑",
+  ] as const;
   for (const name of ["proxy.md", "README.md", "daemon.md"]) {
     const content = readDoc(name);
     for (const obsolete of OBSOLETE_M97_LITERALS) {
       assert.equal(content.includes(obsolete), false, `${name} obsolete ${obsolete}`);
     }
-    for (const token of [...M97_HUD_TOKENS, ...M97_ANCHOR_TOKENS, "resolveSystemPrompt"]) {
+    const anchorTokens = name === "README.md" ? ZH_ANCHOR_TOKENS : M97_ANCHOR_TOKENS;
+    for (const token of [...M97_HUD_TOKENS, ...anchorTokens, "resolveSystemPrompt"]) {
       assert.ok(content.includes(token), `${name} M9.7 objective HUD / anchors / modular SPI`);
     }
   }
   const proxy = readDoc("proxy.md");
+  const proxyLocaleTokens =
+    BUILD_LOCALE === "zh"
+      ? ["四级自愈", "两段式 `Ctrl+C`", "《管辖疆域与团队编制表》"]
+      : ["four-level self-healing", "two-stage `Ctrl+C`", "Territory & Roster Table"];
   for (const token of [
     "session_report",
     "180_000",
     "2",
     "Global",
     "Local",
-    "四级自愈",
     "5m",
     "0ms",
     "restart|reset|status",
     "TUI 3.0",
-    "两段式 `Ctrl+C`",
     "worker_model(action=\"set\", model=\"agy/example-cli-xhigh:xhigh\")",
     ":xhigh",
     "interrupt: false",
     "next_turn",
     "Core Roster",
     "Ephemeral Probe",
-    "《管辖疆域与团队编制表》",
     "delegate_task(scope)",
+    ...proxyLocaleTokens,
   ]) {
     assert.ok(proxy.includes(token), `proxy.md missing ${token}`);
   }
@@ -380,7 +424,8 @@ test("M97-DOCS-1: proxy.md / README.md / daemon.md align M9.4~M9.7 and agy-cli n
     assert.ok(readme.includes(token), `README.md missing ${token}`);
   }
   const daemon = readDoc("daemon.md");
-  for (const token of ["M9.4", "M9.5", "M9.6", "M9.7", "220k", "0ms", "2 次", "Core Roster"]) {
+  const daemonTwoCap = BUILD_LOCALE === "zh" ? "2 次" : "**2**";
+  for (const token of ["M9.4", "M9.5", "M9.6", "M9.7", "220k", "0ms", daemonTwoCap, "Core Roster"]) {
     assert.ok(daemon.includes(token), `daemon.md missing ${token}`);
   }
 });
