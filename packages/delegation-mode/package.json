@@ -1,0 +1,44 @@
+{
+  "name": "pi-delegation-mode-extension",
+  "version": "0.10.1",
+  "type": "module",
+  "description": "Delegation Mode policy extension for Pi Agent Suite: role prompts, resident daemon runtime, data-driven model scheduling, and error rules",
+  "license": "MIT",
+  "author": "chron1kle",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/chron1kle/enhancement-suite-for-pi-agent.git",
+    "directory": "packages/delegation-mode"
+  },
+  "homepage": "https://github.com/chron1kle/enhancement-suite-for-pi-agent#readme",
+  "keywords": [
+    "pi-package",
+    "delegation-mode",
+    "orchestration"
+  ],
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "pi": {
+    "extensions": [
+      "./dist/index.js"
+    ]
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "build:dev": "tsc -p tsconfig.build.json",
+    "test:dev": "node ../../scripts/run-tests.mjs --target=dist-dev --package=delegation-mode",
+    "test": "node ../../scripts/run-tests.mjs --target=dist --package=delegation-mode"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-agent-core": "*",
+    "@earendil-works/pi-ai": "*",
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-tui": "*",
+    "typebox": "*"
+  }
+}

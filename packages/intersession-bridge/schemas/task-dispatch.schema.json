@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pi.local/delegation/task-dispatch.schema.json",
+  "title": "Delegation Task Dispatch",
+  "type": "object",
+  "required": ["taskId", "worker", "goal", "acceptance", "replyTo"],
+  "additionalProperties": false,
+  "properties": {
+    "taskId": { "type": "string", "minLength": 1 },
+    "worker": { "type": "string", "minLength": 1 },
+    "goal": { "type": "string", "minLength": 1 },
+    "scope": { "type": "string" },
+    "constraints": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "acceptance": {
+      "type": "array",
+      "items": { "type": "string" },
+      "minItems": 1
+    },
+    "artifactPath": { "type": "string" },
+    "replyTo": { "type": "string" },
+    "unitRationale": { "type": "string" },
+    "taskKind": { "type": "string", "enum": ["macro", "unit", "rework"] }
+  }
+}

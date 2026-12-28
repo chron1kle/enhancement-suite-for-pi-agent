@@ -1,0 +1,6 @@
+{"type":"header","id":"session-1","timestamp":"2026-01-01T00:00:00.000Z"}
+{"type":"message","id":"e1","timestamp":"2026-01-01T00:00:01.000Z","message":{"role":"user","content":"Fix bug"}}
+{"type":"message","id":"e2","timestamp":"2026-01-01T00:00:02.000Z","message":{"role":"assistant","content":[{"type":"toolCall","id":"tc-1","name":"edit","arguments":{"path":"src/a.ts"}}]}}
+{"type":"message","id":"e3","timestamp":"2026-01-01T00:00:03.000Z","message":{"role":"toolResult","toolName":"edit","toolCallId":"tc-1","content":[{"type":"text","text":"edited src/a.ts"}],"isError":false}}
+{"type":"message","id":"e4","timestamp":"2026-01-01T00:00:04.000Z","message":{"role":"assistant","content":[{"type":"text","text":"Done: fixed the bug."}],"stopReason":"stop"}}
+{"type":"message","id":"e5","timestamp":"2026-01-01T00:00:05.000Z","message":{"role":"assistant","content":[],"stopReason":"error","errorMessage":"HTTP 500"}}

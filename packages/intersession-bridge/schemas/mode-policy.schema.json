@@ -1,0 +1,157 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pi.local/delegation/mode-policy.schema.json",
+  "title": "BridgeModePolicy",
+  "description": "Pure structural contract for an external ModePolicy plugin or PI_BRIDGE_POLICY_CONFIG JSON descriptor.",
+  "type": "object",
+  "required": ["id", "commandName", "profileDir", "topology"],
+  "additionalProperties": false,
+  "properties": {
+    "id": { "type": "string", "minLength": 1 },
+    "commandName": { "type": "string", "minLength": 1 },
+    "shortcut": { "type": "string", "minLength": 1 },
+    "stateEntryType": { "type": "string", "minLength": 1 },
+    "profileDir": { "type": "string" },
+    "policyConfigPath": { "type": "string" },
+    "sessionsRoot": { "type": "string" },
+    "runtimeSessionsRoot": { "type": "string" },
+    "discardGraceMs": { "type": "integer", "minimum": 0 },
+    "frontstagePromptFile": { "type": "string" },
+    "fallbackFrontstageInstructions": { "type": "string" },
+    "frontstageTools": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 },
+      "uniqueItems": true
+    },
+    "defaultBackend": { "type": "string", "minLength": 1 },
+    "topology": { "$ref": "#/$defs/TopologyPolicySpec" },
+    "backends": {
+      "type": "object",
+      "additionalProperties": { "$ref": "#/$defs/BackendPolicySpec" }
+    }
+  },
+  "$defs": {
+    "IpcAction": {
+      "type": "string",
+      "enum": [
+        "subtree",
+        "bind",
+        "unbind",
+        "model",
+        "delegate",
+        "status",
+        "steer",
+        "abort",
+        "history",
+        "answer",
+        "advisory_steer",
+        "ui_notice",
+        "policy_action"
+      ]
+    },
+    "ThinkingLevel": {
+      "type": "string",
+      "enum": ["off", "minimal", "low", "medium", "high", "xhigh", "max"]
+    },
+    "ProfilePolicySpec": {
+      "type": "object",
+      "required": ["id", "tools"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "description": { "type": "string" },
+        "enabled": { "type": "boolean" },
+        "disabledReason": { "type": "string" },
+        "promptFile": { "type": "string" },
+        "tools": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "uniqueItems": true
+        },
+        "readOnly": { "type": "boolean" },
+        "canSpawnChildren": { "type": "boolean" },
+        "controlPlane": { "type": "boolean" },
+        "allowedParents": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "uniqueItems": true
+        },
+        "allowedChildProfiles": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "uniqueItems": true
+        },
+        "observationScope": {
+          "type": "string",
+          "enum": ["subtree", "all"]
+        },
+        "allowedIpcActions": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/IpcAction" },
+          "uniqueItems": true
+        },
+        "suppressPendingIdleNotice": { "type": "boolean" },
+        "resident": { "type": "boolean" },
+        "residentDefaultName": { "type": "string", "minLength": 1 },
+        "silentLifecycle": { "type": "boolean" },
+        "allowIdleDirectSteer": { "type": "boolean" },
+        "canAdviseRoot": { "type": "boolean" },
+        "canAdviseAny": { "type": "boolean" },
+        "advisoryHeader": { "type": "string", "minLength": 1 },
+        "allowUiNotice": { "type": "boolean" },
+        "allowPolicyAction": { "type": "boolean" },
+        "branchMemoryEnabled": { "type": "boolean" },
+        "branchMemoryLight": { "type": "boolean" },
+        "contextPhaseControl": { "type": "boolean" }
+      }
+    },
+    "TopologyPolicySpec": {
+      "type": "object",
+      "required": ["profiles"],
+      "additionalProperties": false,
+      "properties": {
+        "rootActor": { "type": "string", "minLength": 1 },
+        "defaultRootChildProfile": { "type": "string", "minLength": 1 },
+        "defaultSubtreeChildProfile": { "type": "string", "minLength": 1 },
+        "maxTotalWorkers": { "type": "integer", "minimum": 1 },
+        "maxDepth": { "type": "integer", "minimum": 0 },
+        "depthNoticeThreshold": { "type": "integer", "minimum": 1 },
+        "allowRootLeafWorkers": { "type": "boolean" },
+        "profiles": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/ProfilePolicySpec" }
+        }
+      }
+    },
+    "BackendModelCatalogItem": {
+      "type": "object",
+      "required": ["provider", "id"],
+      "additionalProperties": false,
+      "properties": {
+        "provider": { "type": "string", "minLength": 1 },
+        "id": { "type": "string", "minLength": 1 },
+        "name": { "type": "string" },
+        "contextWindow": { "type": "integer", "minimum": 1 },
+        "reasoning": { "type": "boolean" }
+      }
+    },
+    "BackendPolicySpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "defaultModel": { "type": "string" },
+        "defaultProvider": { "type": "string" },
+        "defaultThinkingLevel": { "$ref": "#/$defs/ThinkingLevel" },
+        "defaultTimeout": { "type": "string" },
+        "allowUnlistedBareModel": { "type": "boolean" },
+        "firstTurnPromptFile": { "type": "string" },
+        "builtinModels": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/BackendModelCatalogItem" }
+        },
+        "probeIntervalMs": { "type": "integer", "minimum": 0 },
+        "maxZeroActivityMs": { "type": "integer", "minimum": 0 }
+      }
+    }
+  }
+}

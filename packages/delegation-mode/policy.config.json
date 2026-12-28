@@ -1,0 +1,284 @@
+{
+  "id": "delegation-mode",
+  "commandName": "delegation",
+  "shortcut": "ctrl+alt+o",
+  "stateEntryType": "delegation-state",
+  "profileDir": ".",
+  "frontstagePromptFile": "proxy.md",
+  "frontstageTools": [
+    "delegation_control",
+    "worker_bind",
+    "worker_unbind",
+    "worker_model",
+    "delegate_task",
+    "task_status",
+    "task_steer",
+    "context_guidance",
+    "task_abort",
+    "worker_answer",
+    "worker_history",
+    "compact_prepare",
+    "compact_commit",
+    "memory_query",
+    "handbook_update"
+  ],
+  "defaultBackend": "pi-rpc",
+  "promptComposition": {
+    "dir": "prompts",
+    "composer": "prompt-composer.ts",
+    "policyHook": "resolveSystemPrompt",
+    "blocksByProfileAndBackend": {
+      "worker|pi-rpc": [
+        "leaf-core.md",
+        "leaf-worker-write.md",
+        "leaf-pi-rpc-runtime.md",
+        "leaf-tail-handbook.md"
+      ],
+      "read-only|pi-rpc": [
+        "leaf-core.md",
+        "leaf-readonly-audit.md",
+        "leaf-pi-rpc-runtime.md",
+        "leaf-tail-handbook.md"
+      ],
+      "worker|agy-cli": [
+        "leaf-core.md",
+        "leaf-agy-cli-runtime.md"
+      ],
+      "read-only|agy-cli": [
+        "leaf-core.md",
+        "leaf-readonly-audit.md",
+        "leaf-agy-cli-audit.md"
+      ]
+    },
+    "overlays": {
+      "dir": "overlays",
+      "patterns": [
+        "<profile>.md",
+        "<profile>--<backend>.md"
+      ]
+    }
+  },
+  "modelPolicy": {},
+  "topology": {
+    "rootActor": "proxy",
+    "defaultRootChildProfile": "orchestrator",
+    "defaultSubtreeChildProfile": "worker",
+    "maxTotalWorkers": 24,
+    "leafIdleSuspendMs": 180000,
+    "depthNoticeThreshold": 3,
+    "allowRootLeafWorkers": false,
+    "profiles": {
+      "orchestrator": {
+        "id": "orchestrator",
+        "description": "Long-lived background project manager capable of recursive subtree orchestration",
+        "enabled": true,
+        "promptFile": "orchestrator.md",
+        "readOnly": false,
+        "canSpawnChildren": true,
+        "controlPlane": true,
+        "branchMemoryEnabled": true,
+        "allowedParents": [
+          "proxy",
+          "orchestrator"
+        ],
+        "allowedChildProfiles": [
+          "orchestrator",
+          "worker",
+          "read-only"
+        ],
+        "observationScope": "subtree",
+        "suppressPendingIdleNotice": true,
+        "tools": [
+          "read",
+          "bash",
+          "grep",
+          "find",
+          "ls",
+          "ask_user",
+          "bg_run",
+          "bg_status",
+          "bg_stop",
+          "compact_prepare",
+          "compact_commit",
+          "memory_query",
+          "handbook_update",
+          "worker_bind",
+          "worker_unbind",
+          "worker_model",
+          "delegate_task",
+          "task_status",
+          "task_steer",
+          "context_guidance",
+          "task_abort",
+          "worker_history",
+          "worker_answer",
+          "session_report"
+        ]
+      },
+      "worker": {
+        "id": "worker",
+        "description": "Writable coding and troubleshooting leaf engineer",
+        "enabled": true,
+        "promptFile": "worker.md",
+        "readOnly": false,
+        "canSpawnChildren": false,
+        "controlPlane": false,
+        "branchMemoryLight": true,
+        "contextPhaseControl": true,
+        "allowedParents": [
+          "orchestrator"
+        ],
+        "tools": [
+          "read",
+          "bash",
+          "edit",
+          "write",
+          "grep",
+          "find",
+          "ls",
+          "ask_user",
+          "bg_run",
+          "bg_status",
+          "bg_stop",
+          "memory_query",
+          "phase_transition",
+          "compact_prepare",
+          "compact_commit",
+          "session_report"
+        ]
+      },
+      "read-only": {
+        "id": "read-only",
+        "description": "Read-only inspection, review, and verification leaf engineer",
+        "enabled": true,
+        "promptFile": "worker.md",
+        "readOnly": true,
+        "canSpawnChildren": false,
+        "controlPlane": false,
+        "branchMemoryLight": true,
+        "contextPhaseControl": true,
+        "allowedParents": [
+          "orchestrator"
+        ],
+        "tools": [
+          "read",
+          "grep",
+          "find",
+          "ls",
+          "memory_query",
+          "phase_transition",
+          "compact_prepare",
+          "compact_commit",
+          "session_report"
+        ]
+      },
+      "daemon": {
+        "id": "daemon",
+        "description": "Resident read-only L0/L1 observer and self-healing control plane",
+        "enabled": true,
+        "promptFile": "daemon.md",
+        "readOnly": true,
+        "canSpawnChildren": false,
+        "controlPlane": true,
+        "observationScope": "all",
+        "branchMemoryEnabled": false,
+        "allowedParents": [
+          "proxy"
+        ],
+        "allowedIpcActions": [
+          "subtree",
+          "status",
+          "history",
+          "model",
+          "advisory_steer",
+          "policy_action"
+        ],
+        "resident": true,
+        "residentDefaultName": "daemon",
+        "silentLifecycle": true,
+        "allowIdleDirectSteer": true,
+        "canAdviseRoot": true,
+        "advisoryHeader": "[Steer from Daemon]",
+        "allowUiNotice": true,
+        "allowPolicyAction": true,
+        "tools": [
+          "task_status",
+          "worker_history",
+          "worker_model",
+          "advisory_steer",
+          "daemon_l0_control",
+          "daemon_meta_memory",
+          "daemon_triggers",
+          "daemon_memory_pin"
+        ]
+      }
+    }
+  },
+  "backends": {
+    "pi-rpc": {
+      "defaultThinkingLevel": "xhigh"
+    },
+    "agy-cli": {
+      "defaultModel": "agy/example-cli-xhigh",
+      "defaultProvider": "agy",
+      "defaultThinkingLevel": "xhigh",
+      "defaultTimeout": "24h",
+      "allowUnlistedBareModel": true,
+      "firstTurnPromptFile": "worker.md",
+      "probeIntervalMs": 180000,
+      "maxZeroActivityMs": 720000,
+      "variantBase": "example-cli",
+      "builtinModels": [
+        {
+          "provider": "agy",
+          "id": "example-cli-xhigh",
+          "name": "Example CLI Model (XHigh)",
+          "contextWindow": 1000000,
+          "reasoning": true
+        },
+        {
+          "provider": "agy",
+          "id": "example-cli-high",
+          "name": "Example CLI Model (High)",
+          "contextWindow": 1000000,
+          "reasoning": true
+        },
+        {
+          "provider": "agy",
+          "id": "example-cli-medium",
+          "name": "Example CLI Model (Medium)",
+          "contextWindow": 1000000,
+          "reasoning": true
+        },
+        {
+          "provider": "agy",
+          "id": "example-cli-low",
+          "name": "Example CLI Model (Low)",
+          "contextWindow": 1000000,
+          "reasoning": true
+        }
+      ]
+    }
+  },
+  "inPlaceRetry": {
+    "maxRetries": 3,
+    "retryDelaysMs": [
+      15000,
+      30000,
+      45000
+    ],
+    "freeQuotaMaxRetries": 1,
+    "freeQuotaRetryDelayMs": 5000
+  },
+  "errorHandling": {
+    "disablePiNativeAutoRetry": true,
+    "maxTotalAttemptsPerTurn": 12,
+    "webToStudioPairs": {},
+    "studioHoldSec": 300,
+    "progressiveHoldSec": [
+      300,
+      600,
+      900
+    ]
+  }
+}

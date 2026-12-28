@@ -1,0 +1,42 @@
+{
+  "name": "pi-self-compaction-extension",
+  "version": "0.10.1",
+  "type": "module",
+  "description": "Standalone LLM-facing two-stage selective context self-compaction extension for Pi Agent",
+  "license": "MIT",
+  "author": "chron1kle",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/chron1kle/enhancement-suite-for-pi-agent.git",
+    "directory": "packages/self-compaction"
+  },
+  "homepage": "https://github.com/chron1kle/enhancement-suite-for-pi-agent#readme",
+  "keywords": [
+    "pi-package"
+  ],
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "pi": {
+    "extensions": [
+      "./dist/index.js"
+    ]
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "build:dev": "tsc -p tsconfig.build.json",
+    "test:dev": "node ../../scripts/run-tests.mjs --target=dist-dev --package=self-compaction",
+    "test": "node ../../scripts/run-tests.mjs --target=dist --package=self-compaction"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-agent-core": "*",
+    "@earendil-works/pi-ai": "*",
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-tui": "*",
+    "typebox": "*"
+  }
+}
