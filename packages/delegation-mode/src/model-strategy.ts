@@ -62,6 +62,8 @@ export interface DefaultModelSelection {
 
 export interface ModelPriorityContext {
   profile?: string;
+  /** Optional worker instance name for single-instance fallback order overrides. */
+  workerName?: string;
   catalog?: readonly ModelCatalogEntry[];
   backend?: string;
   /** Optional free-quota protected model list (data-driven override). */
@@ -76,6 +78,8 @@ export interface ModelPriorityContext {
 
 /** Optional concurrency context consumed by `selectDefaultModel`. */
 export interface ModelSelectionContext {
+  /** Optional worker instance name for single-instance fallback order overrides. */
+  workerName?: string;
   activeCountsByModel?: Record<string, number>;
   activeTotalByProfile?: Record<string, number>;
 }
@@ -144,6 +148,16 @@ export interface ModelStrategyProvider {
   formatShortModelLabel?(model: string): string;
   getPriorityChain(profile?: string): string[];
   getProfileChains(): Record<string, string[]>;
+  /** M10.15: per-worker (single-instance) fallback order override (empty clears). */
+  setWorkerFallbackOverride?(workerName: string, models?: readonly string[]): void;
+  getWorkerFallbackOverride?(workerName: string): string[] | undefined;
+  clearWorkerFallbackOverride?(workerName?: string): void;
+  /** M10.15: profile-level fallback chain override (empty restores baseline). */
+  setProfileFallbackChain?(profile: string, models?: readonly string[]): void;
+  getProfileFallbackChain?(profile: string): string[] | undefined;
+  clearProfileFallbackChains?(): void;
+  /** M10.15: resolve effective fallback chain (worker override > profile chain). */
+  getEffectiveFallbackChain?(profile?: string, workerName?: string): string[];
   isPreferredModel(model?: string, profile?: string): boolean;
   isFallbackModel(model?: string, profile?: string): boolean;
   isModelInCooldown(model: string, profile?: string): boolean;
@@ -212,12 +226,32 @@ export interface ModelStrategyProvider {
   /** Optional data-driven free-quota protection predicate. */
   isFreeQuotaProtectedModel?(model?: string): boolean;
   /**
+   * Optional read-only hook returning per-model runtime status hints (e.g. temporary
+   * `-web -> -studio` hold remaining ms and concise policy tags).
+   */
+  getModelStatusHints?(
+    modelIds?: readonly string[],
+    context?: ModelStatusHintsContextLike,
+  ): Record<string, ModelStatusHintLike>;
+  /**
    * Optional turn-settlement hook consumed by the communication bridge. The structural shape
    * mirrors the bridge SPI without importing the bridge package (policy stays self-contained).
    */
   evaluateTurnSettlement?(context: TurnSettlementContextLike): TurnSettlementDecisionLike;
   /** M9.5: synchronous error routing hook (daemon resident takeover arbitration). */
   evaluateErrorRouting?(context: ErrorRoutingContextLike): ErrorRoutingDecisionLike;
+}
+
+/** Bridge `ModelStatusHintsContext`, mirrored structurally so policy has zero bridge deps. */
+export interface ModelStatusHintsContextLike {
+  profile?: string;
+  backend?: string;
+}
+
+/** Bridge `ModelStatusHint`, mirrored structurally so policy has zero bridge deps. */
+export interface ModelStatusHintLike {
+  studioHoldRemainingMs?: number;
+  tags?: readonly string[];
 }
 
 /** Bridge `TurnSettlementContext`, mirrored structurally so the policy package has zero bridge deps. */
@@ -486,6 +520,8 @@ export interface ModelPolicyConfig {
   daemonChain?: readonly string[];
   /** Explicit per-profile priority chains (e.g. orchestrator). */
   profileChains?: Readonly<Record<string, readonly string[]>>;
+  /** Profiles whose model selection is strictly confined to `profileChains[profile]` (no coding-pool fallback). */
+  isolatedModelChainProfiles?: readonly string[];
   /** Extra fallback models that cascade into the profile chain. */
   extraFallbackModels?: readonly string[] | Readonly<Record<string, readonly string[]>>;
   /** Terminal leaf fallback model (paid tail). */
@@ -1410,6 +1446,7 @@ export interface DelegationModelStrategyOptions {
   preferredModel?: string;
   fallbackModel?: string;
   profileChains?: Record<string, readonly string[]>;
+  isolatedModelChainProfiles?: readonly string[];
   defaultChain?: readonly string[];
   extraFallbackModels?: readonly string[] | Record<string, readonly string[]>;
   defaultThinkingLevel?: WorkerThinkingLevel;
@@ -1469,12 +1506,16 @@ export class DelegationModelStrategy implements ModelStrategyProvider {
   private readonly quotaExhaustedPatternSources: readonly string[];
   private readonly extraFallbackModels: readonly string[] | Record<string, readonly string[]>;
   private readonly profileChains = new Map<string, string[]>();
+  private readonly baselineProfileChains = new Map<string, string[]>();
+  private readonly workerFallbackOverrides = new Map<string, string[]>();
+  private readonly profileFallbackOverrides = new Set<string>();
   private readonly defaultChain: string[];
   private readonly legacyFallbackChain: string[];
   private readonly daemonChain: string[];
   private readonly leafFallbackModel: string;
   private readonly primaryModel: string;
-  private readonly fallbackChain: string[];
+  private fallbackChain: string[];
+  private readonly baselineFallbackChain: string[];
   private readonly heavySlot?: {
     model: string;
     maxConcurrent: number;
@@ -1504,12 +1545,22 @@ export class DelegationModelStrategy implements ModelStrategyProvider {
   };
   private readonly cooldownRetryCyclesBeforeFallback: number;
   private readonly retryCycleCooldownMs: number;
+  private readonly isolatedModelChainProfiles: Set<string>;
   private readonly rotationCursors = new Map<string, number>();
   private readonly retryCycles = new Map<string, number>();
   private readonly activeCountsByModel = new Map<string, number>();
   private readonly activeTotalByProfile = new Map<string, number>();
   private readonly cooldowns = new Map<string, ModelCooldownEntry>();
   private readonly observationWindows = new Map<string, number>();
+  private readonly activeStudioHoldModels = new Map<string, string>();
+  private externalStudioHoldProvider?: () =>
+    | {
+        active?: boolean;
+        remainingMs: number;
+        studioModel?: string;
+        preferredWebModel?: string;
+      }
+    | undefined;
   private readonly lastTemporaryModels = new Map<string, string>();
   private localPaused = false;
 
@@ -1611,6 +1662,16 @@ export class DelegationModelStrategy implements ModelStrategyProvider {
           this.profileChains.set(key, cleaned);
         }
       }
+    }
+
+    this.isolatedModelChainProfiles = new Set(
+      (options.isolatedModelChainProfiles ?? policy.isolatedModelChainProfiles ?? [])
+        .map((entry) => entry.trim().toLowerCase())
+        .filter(Boolean),
+    );
+    // Register an explicit (possibly empty) chain so isolated profiles never inherit defaultChain.
+    for (const key of this.isolatedModelChainProfiles) {
+      if (!this.profileChains.has(key)) this.profileChains.set(key, []);
     }
 
     this.daemonChain = dedupeModels(
@@ -1789,6 +1850,11 @@ export class DelegationModelStrategy implements ModelStrategyProvider {
       typeof rawRetryCooldown === "number" && Number.isFinite(rawRetryCooldown) && rawRetryCooldown > 0
         ? Math.round(rawRetryCooldown)
         : DEFAULT_RETRY_CYCLE_COOLDOWN_MS;
+
+    this.baselineFallbackChain = [...this.fallbackChain];
+    for (const [key, chain] of this.profileChains.entries()) {
+      this.baselineProfileChains.set(key, [...chain]);
+    }
   }
 
   private normalize(model: string | undefined): string | undefined {
@@ -1911,25 +1977,183 @@ export class DelegationModelStrategy implements ModelStrategyProvider {
     context: ModelPriorityContext = {},
   ): AutoFallbackSuppressionDecision | undefined {
     const now = this.now();
+    const isolated = this.isIsolatedModelChainProfile(context.profile);
+    const isolatedChain = isolated
+      ? this.resolveEffectiveChain(context.profile, context.catalog, model, context.workerName)
+      : [];
     const freeTier = this.errorHandling.freeTierModels ?? [];
     const healthyFreeModels = freeTier.length
       ? freeTier.filter(
           (free) =>
-            !this.match(free, model) && !this.findCooldownEntry(free, now, context.profile),
+            !this.match(free, model) &&
+            !this.findCooldownEntry(free, now, context.profile) &&
+            (!isolated || isolatedChain.some((entry) => this.match(entry, free))),
         )
       : undefined;
-    return resolveAutoFallbackSuppressionOnError(errorMessage, model, classified, {
+    const decision = resolveAutoFallbackSuppressionOnError(errorMessage, model, classified, {
       ...context,
-      freeQuotaProtectedModels: this.freeQuotaProtectedModels,
+      freeQuotaProtectedModels: context.freeQuotaProtectedModels ?? this.freeQuotaProtectedModels,
       daemonChain: this.daemonChain,
       quotaExhaustedPatterns: this.quotaExhaustedPatternSources,
       ...(healthyFreeModels ? { healthyFreeModels } : {}),
     });
+    if (isolated && decision?.suppress) {
+      return {
+        ...decision,
+        reason: `isolated_model_chain_quota_halt: ${decision.reason ?? ""}`.trim(),
+      };
+    }
+    return decision;
   }
 
   /** Data-driven free-quota protection predicate bound to this strategy's configured list. */
   isFreeQuotaProtectedModel(model?: string): boolean {
     return isFreeQuotaProtectedModel(model, this.freeQuotaProtectedModels);
+  }
+
+  /**
+   * Attach an optional read-only frontstage `-web -> -studio` hold status provider
+   * (e.g. `ProxyWebStudioGuard.getHoldStatus`). Pass `undefined` on teardown.
+   */
+  setExternalStudioHoldProvider(
+    provider?: () =>
+      | {
+          active?: boolean;
+          remainingMs: number;
+          studioModel?: string;
+          preferredWebModel?: string;
+        }
+      | undefined,
+  ): void {
+    this.externalStudioHoldProvider = provider;
+  }
+
+  /**
+   * Read-only model status hints derived strictly from runtime policy configuration
+   * and active `-web -> -studio` hold state (no hardcoded private model/provider names).
+   */
+  getModelStatusHints(
+    modelIds?: readonly string[],
+    context?: ModelStatusHintsContextLike,
+  ): Record<string, ModelStatusHintLike> {
+    const now = this.now();
+    const profileKey = context?.profile?.trim().toLowerCase();
+    const candidates: string[] = [];
+    const seen = new Set<string>();
+    const addCandidate = (model?: string): void => {
+      if (typeof model !== "string") return;
+      const trimmed = model.trim();
+      if (!trimmed) return;
+      const key = trimmed.toLowerCase();
+      if (seen.has(key)) return;
+      seen.add(key);
+      candidates.push(trimmed);
+    };
+
+    if (modelIds && modelIds.length > 0) {
+      for (const id of modelIds) addCandidate(id);
+    } else {
+      addCandidate(this.primaryModel);
+      for (const id of this.defaultChain) addCandidate(id);
+      for (const chain of this.profileChains.values()) {
+        for (const id of chain) addCandidate(id);
+      }
+      for (const id of this.daemonChain) addCandidate(id);
+      for (const slot of this.heavySlots) addCandidate(slot.model);
+      for (const pool of this.rotationPools) {
+        for (const id of pool.models) addCandidate(id);
+      }
+      for (const id of this.freeQuotaProtectedModels) addCandidate(id);
+      for (const id of this.errorHandling.freeTierModels ?? []) addCandidate(id);
+      addCandidate(this.leafFallbackModel);
+      for (const [web, studio] of Object.entries(this.errorHandling.webToStudioPairs ?? {})) {
+        addCandidate(web);
+        addCandidate(studio);
+      }
+      for (const studio of this.activeStudioHoldModels.values()) addCandidate(studio);
+    }
+
+    const activeHolds: Array<{ studioModel: string; remainingMs: number }> = [];
+    const extHold = (() => {
+      try {
+        return this.externalStudioHoldProvider?.();
+      } catch {
+        return undefined;
+      }
+    })();
+    if (
+      extHold &&
+      extHold.studioModel &&
+      typeof extHold.remainingMs === "number" &&
+      Number.isFinite(extHold.remainingMs) &&
+      extHold.remainingMs > 0
+    ) {
+      activeHolds.push({
+        studioModel: extHold.studioModel,
+        remainingMs: Math.round(extHold.remainingMs),
+      });
+    }
+
+    const pairs = this.errorHandling.webToStudioPairs ?? DEFAULT_WEB_TO_STUDIO_PAIRS;
+    for (const [key, until] of this.observationWindows.entries()) {
+      if (!key.startsWith("studio_hold_until:")) continue;
+      if (!Number.isFinite(until) || until <= now) continue;
+      const holdProfile = key.slice("studio_hold_until:".length);
+      if (profileKey && holdProfile !== profileKey) continue;
+      const remainingMs = Math.max(0, Math.round(until - now));
+      if (remainingMs <= 0) continue;
+      let studioModel = this.activeStudioHoldModels.get(holdProfile);
+      if (!studioModel) {
+        const head = this.getPriorityChain(holdProfile)[0];
+        studioModel = head ? resolveWebStudioPair(head, pairs, "toStudio") : undefined;
+      }
+      if (studioModel) {
+        activeHolds.push({ studioModel, remainingMs });
+      }
+    }
+
+    const freeTierList = this.errorHandling.freeTierModels ?? [];
+    const primaryTarget =
+      profileKey && this.profileChains.has(profileKey)
+        ? this.getPriorityChain(profileKey)[0]
+        : this.primaryModel || this.defaultChain[0];
+
+    const out: Record<string, ModelStatusHintLike> = {};
+    for (const model of candidates) {
+      const tags: string[] = [];
+      if (primaryTarget && this.match(model, primaryTarget)) {
+        tags.push("primary");
+      }
+      if (
+        this.isFreeQuotaProtectedModel(model) ||
+        freeTierList.some((entry) => this.match(model, entry))
+      ) {
+        tags.push("free");
+      }
+      if (this.heavySlots.some((slot) => this.match(model, slot.model))) {
+        tags.push("heavy");
+      }
+      if (
+        this.rotationPools.some((pool) => pool.models.some((entry) => this.match(model, entry)))
+      ) {
+        tags.push("pool");
+      }
+
+      let studioHoldRemainingMs = 0;
+      for (const hold of activeHolds) {
+        if (this.match(model, hold.studioModel) && hold.remainingMs > studioHoldRemainingMs) {
+          studioHoldRemainingMs = hold.remainingMs;
+        }
+      }
+
+      if (studioHoldRemainingMs > 0 || tags.length > 0) {
+        out[model] = {
+          ...(studioHoldRemainingMs > 0 ? { studioHoldRemainingMs } : {}),
+          ...(tags.length > 0 ? { tags } : {}),
+        };
+      }
+    }
+    return out;
   }
 
   /** Live merged `errorHandling` configuration (frontstage hot overrides never reset cooldowns). */
@@ -1976,6 +2200,7 @@ export class DelegationModelStrategy implements ModelStrategyProvider {
     action: string;
     failedModel?: string;
     profile?: string;
+    workerName?: string;
     backend?: string;
     catalog?: readonly ModelCatalogEntry[];
     modelCooldownSec?: number;
@@ -2000,6 +2225,8 @@ export class DelegationModelStrategy implements ModelStrategyProvider {
       ...(input.catalog ? { catalog: input.catalog } : {}),
     };
 
+    const isolated = this.isIsolatedModelChainProfile(input.profile);
+
     if (action === "studio_hold_and_recover") {
       const studio = resolveWebStudioPair(
         input.failedModel,
@@ -2007,6 +2234,19 @@ export class DelegationModelStrategy implements ModelStrategyProvider {
         "toStudio",
       );
       const studioHoldMs = (input.studioHoldSec ?? DEFAULT_STUDIO_HOLD_SEC) * 1_000;
+      const isolatedChain = isolated
+        ? this.resolveEffectiveChain(input.profile, input.catalog, input.failedModel, input.workerName)
+        : [];
+      if (isolated && (!studio || !isolatedChain.some((entry) => this.match(entry, studio)))) {
+        return {
+          halt: true,
+          action,
+          modelCooldownSec,
+          cooldownMs: studioHoldMs,
+          studioHoldMs,
+          reason: "isolated_model_chain_no_studio_pair",
+        };
+      }
       return {
         ...(studio ? { model: studio, nextModel: studio } : {}),
         action,
@@ -2028,14 +2268,45 @@ export class DelegationModelStrategy implements ModelStrategyProvider {
     }
 
     if (action === "quota_fallback") {
+      if (isolated) {
+        const chain = this.resolveEffectiveChain(input.profile, input.catalog, input.failedModel, input.workerName);
+        const healthyInChain = chain.find(
+          (entry) =>
+            !this.match(entry, input.failedModel) &&
+            !this.findCooldownEntry(entry, now, input.profile),
+        );
+        return healthyInChain
+          ? {
+              model: healthyInChain,
+              nextModel: healthyInChain,
+              action,
+              modelCooldownSec,
+              cooldownMs: modelCooldownSec * 1_000,
+              reason: "isolated_chain_healthy_fallback",
+            }
+          : {
+              halt: true,
+              marker: QUOTA_EXHAUSTED_HALT_MARKER,
+              action,
+              modelCooldownSec,
+              cooldownMs: modelCooldownSec * 1_000,
+              reason: "isolated_model_chain_quota_exhausted_halt",
+            };
+      }
       const pool = this.freeMutualBackupPool().length
         ? this.freeMutualBackupPool()
         : this.freeQuotaProtectedModels;
-      const healthyFree = pool.find(
-        (free) =>
-          !this.match(free, input.failedModel) &&
-          !this.findCooldownEntry(free, now, input.profile),
+      const effectiveOrder = this.getEffectiveFallbackChain(input.profile, input.workerName);
+      const isHealthyFree = (free: string): boolean =>
+        !this.match(free, input.failedModel) &&
+        !this.findCooldownEntry(free, now, input.profile);
+      // Respect custom per-worker / profile ordering among free peers, while strictly
+      // refusing to pick any non-free (paid) model on the quota_fallback path.
+      const preferredFreeFromChain = effectiveOrder.find(
+        (candidate) =>
+          pool.some((free) => this.match(free, candidate)) && isHealthyFree(candidate),
       );
+      const healthyFree = preferredFreeFromChain ?? pool.find(isHealthyFree);
       if (healthyFree) {
         const model = this.normalizeLeafWebModelForProfile(healthyFree, input.profile);
         return {
@@ -2057,8 +2328,8 @@ export class DelegationModelStrategy implements ModelStrategyProvider {
       };
     }
 
-    // fallback_and_recover: first healthy model in the profile's chain, never the failed model.
-    const chain = this.resolveEffectiveChain(input.profile, input.catalog, input.failedModel);
+    // fallback_and_recover: first healthy model in the effective chain, never the failed model.
+    const chain = this.resolveEffectiveChain(input.profile, input.catalog, input.failedModel, input.workerName);
     const candidate = chain.find(
       (m) => !this.match(m, input.failedModel) && !this.findCooldownEntry(m, now, input.profile),
     );
@@ -2090,6 +2361,7 @@ export class DelegationModelStrategy implements ModelStrategyProvider {
       action: match?.rule.onExhausted.action ?? "fallback_and_recover",
       failedModel,
       profile: context.profile,
+      workerName: context.workerName,
       backend: context.backend,
       catalog: context.catalog,
       modelCooldownSec: match?.rule.onExhausted.modelCooldownSec,
@@ -2104,6 +2376,7 @@ export class DelegationModelStrategy implements ModelStrategyProvider {
   }
 
   private normalizeLeafWebModelForProfile(model: string, profile?: string): string {
+    if (this.isIsolatedModelChainProfile(profile)) return model;
     return (
       normalizeLeafWebModel(
         model,
@@ -2455,23 +2728,32 @@ export class DelegationModelStrategy implements ModelStrategyProvider {
   exportRuntimeState(): {
     cooldowns: Array<[string, ModelCooldownEntry]>;
     observationWindows: Array<[string, number]>;
+    activeStudioHoldModels: Array<[string, string]>;
     lastTemporaryModels: Array<[string, string]>;
     retryCycles: Array<[string, number]>;
     rotationCursors: Array<[string, number]>;
+    workerFallbackOverrides: Array<[string, string[]]>;
+    profileFallbackOverrides: string[];
   } {
     return {
       cooldowns: [...this.cooldowns.entries()].map(([key, entry]) => [key, { ...entry }]),
       observationWindows: [...this.observationWindows.entries()],
+      activeStudioHoldModels: [...this.activeStudioHoldModels.entries()],
       lastTemporaryModels: [...this.lastTemporaryModels.entries()],
       retryCycles: [...this.retryCycles.entries()],
       rotationCursors: [...this.rotationCursors.entries()],
+      workerFallbackOverrides: [...this.workerFallbackOverrides.entries()].map(([key, list]) => [
+        key,
+        [...list],
+      ]),
+      profileFallbackOverrides: [...this.profileFallbackOverrides],
     };
   }
 
   /**
    * M9.5: inherit runtime state from a previous strategy instance. Existing local entries win
    * only when the incoming snapshot is empty, so a freshly rebuilt strategy keeps every active
-   * cooldown / observation window / temporary model instead of silently resetting them.
+   * cooldown / observation window / temporary model / fallback override instead of silently resetting them.
    */
   inheritRuntimeState(
     previous:
@@ -2480,9 +2762,12 @@ export class DelegationModelStrategy implements ModelStrategyProvider {
           exportRuntimeState?: () => {
             cooldowns?: Array<[string, ModelCooldownEntry]>;
             observationWindows?: Array<[string, number]>;
+            activeStudioHoldModels?: Array<[string, string]>;
             lastTemporaryModels?: Array<[string, string]>;
             retryCycles?: Array<[string, number]>;
             rotationCursors?: Array<[string, number]>;
+            workerFallbackOverrides?: Array<[string, string[]]>;
+            profileFallbackOverrides?: string[];
           };
         }
       | undefined,
@@ -2499,6 +2784,9 @@ export class DelegationModelStrategy implements ModelStrategyProvider {
     for (const [key, until] of snapshot.observationWindows ?? []) {
       if (!this.observationWindows.has(key)) this.observationWindows.set(key, until);
     }
+    for (const [key, model] of snapshot.activeStudioHoldModels ?? []) {
+      if (!this.activeStudioHoldModels.has(key)) this.activeStudioHoldModels.set(key, model);
+    }
     for (const [key, model] of snapshot.lastTemporaryModels ?? []) {
       if (!this.lastTemporaryModels.has(key)) this.lastTemporaryModels.set(key, model);
     }
@@ -2507,6 +2795,16 @@ export class DelegationModelStrategy implements ModelStrategyProvider {
     }
     for (const [key, cursor] of snapshot.rotationCursors ?? []) {
       if (!this.rotationCursors.has(key)) this.rotationCursors.set(key, cursor);
+    }
+    for (const [key, list] of snapshot.workerFallbackOverrides ?? []) {
+      if (!this.workerFallbackOverrides.has(key) && Array.isArray(list) && list.length > 0) {
+        this.workerFallbackOverrides.set(key, [...list]);
+      }
+    }
+    for (const key of snapshot.profileFallbackOverrides ?? []) {
+      if (typeof key === "string" && key.trim()) {
+        this.profileFallbackOverrides.add(key.trim().toLowerCase());
+      }
     }
   }
 
@@ -2553,8 +2851,16 @@ export class DelegationModelStrategy implements ModelStrategyProvider {
     return chain.every((model) => this.isModelInCooldown(model, profile));
   }
 
+  isIsolatedModelChainProfile(profile?: string): boolean {
+    const key = profile?.trim().toLowerCase();
+    return Boolean(key && this.isolatedModelChainProfiles.has(key));
+  }
+
   getPriorityChain(profile?: string): string[] {
     const key = profile?.trim().toLowerCase();
+    if (key && this.isolatedModelChainProfiles.has(key)) {
+      return [...(this.profileChains.get(key) ?? [])];
+    }
     const raw =
       key && this.profileChains.has(key) ? this.profileChains.get(key)! : this.defaultChain;
     if (key === "worker" || key === "read-only") {
@@ -2569,6 +2875,117 @@ export class DelegationModelStrategy implements ModelStrategyProvider {
       out[profile] = [...chain];
     }
     return out;
+  }
+
+  private normalizeWorkerKey(workerName?: string): string | undefined {
+    const trimmed = workerName?.trim().toLowerCase();
+    return trimmed || undefined;
+  }
+
+  /**
+   * M10.15: set or clear a single-instance (per-worker) fallback order override.
+   * Empty/omitted `models` clears the override and restores the profile chain.
+   * Never mutates the shared profile chain or affects sibling workers.
+   */
+  setWorkerFallbackOverride(workerName: string, models?: readonly string[]): void {
+    const key = this.normalizeWorkerKey(workerName);
+    if (!key) return;
+    if (!models || models.length === 0) {
+      this.workerFallbackOverrides.delete(key);
+      return;
+    }
+    const cleaned = dedupeModels(models, this.normalizeModelId);
+    if (cleaned.length === 0) {
+      this.workerFallbackOverrides.delete(key);
+      return;
+    }
+    this.workerFallbackOverrides.set(key, cleaned);
+  }
+
+  getWorkerFallbackOverride(workerName: string): string[] | undefined {
+    const key = this.normalizeWorkerKey(workerName);
+    if (!key) return undefined;
+    const found = this.workerFallbackOverrides.get(key);
+    return found ? [...found] : undefined;
+  }
+
+  clearWorkerFallbackOverride(workerName?: string): void {
+    if (!workerName?.trim()) {
+      this.workerFallbackOverrides.clear();
+      return;
+    }
+    const key = this.normalizeWorkerKey(workerName);
+    if (key) this.workerFallbackOverrides.delete(key);
+  }
+
+  /**
+   * M10.15: override a profile's fallback chain (updates `profileChains`, and syncs the
+   * leaf `fallbackChain` view when targeting `worker` or `read-only`).
+   * Empty/omitted `models` restores the initial baseline chain.
+   */
+  setProfileFallbackChain(profile: string, models?: readonly string[]): void {
+    const key = profile?.trim().toLowerCase();
+    if (!key) return;
+    const cleaned = models && models.length > 0 ? dedupeModels(models, this.normalizeModelId) : [];
+    if (cleaned.length === 0) {
+      this.profileFallbackOverrides.delete(key);
+      const baseline = this.baselineProfileChains.get(key);
+      if (baseline) {
+        this.profileChains.set(key, [...baseline]);
+      } else {
+        this.profileChains.delete(key);
+      }
+      if (key === "worker" || key === "read-only") {
+        this.fallbackChain = [...this.baselineFallbackChain];
+      }
+      return;
+    }
+    this.profileFallbackOverrides.add(key);
+    this.profileChains.set(key, cleaned);
+    if (key === "worker" || key === "read-only") {
+      this.fallbackChain = [...cleaned];
+    }
+  }
+
+  getProfileFallbackChain(profile: string): string[] | undefined {
+    const key = profile?.trim().toLowerCase();
+    if (!key) return undefined;
+    const chain = this.profileChains.get(key);
+    if (!chain) return undefined;
+    if (key === "worker" || key === "read-only") {
+      return chain.map((m) => this.normalizeLeafWebModelForProfile(m, key));
+    }
+    return [...chain];
+  }
+
+  /**
+   * M10.15: clear all profile-level fallback chain overrides and restore every profile
+   * chain plus the leaf `fallbackChain` view to the initial constructor baseline.
+   */
+  clearProfileFallbackChains(): void {
+    this.profileFallbackOverrides.clear();
+    this.profileChains.clear();
+    for (const [key, chain] of this.baselineProfileChains.entries()) {
+      this.profileChains.set(key, [...chain]);
+    }
+    this.fallbackChain = [...this.baselineFallbackChain];
+  }
+
+  /**
+   * M10.15: resolve the effective fallback chain with per-worker override precedence
+   * (`workerOverride` > `profileChain`).
+   */
+  getEffectiveFallbackChain(profile?: string, workerName?: string): string[] {
+    const profileKey = profile?.trim().toLowerCase();
+    const workerKey = this.normalizeWorkerKey(workerName);
+    const workerOverride = workerKey ? this.workerFallbackOverrides.get(workerKey) : undefined;
+    if (workerOverride && workerOverride.length > 0) {
+      if (profileKey === "worker" || profileKey === "read-only") {
+        return workerOverride.map((m) => this.normalizeLeafWebModelForProfile(m, profileKey));
+      }
+      return [...workerOverride];
+    }
+    return this.getPriorityChain(profile);
   }
 
   private resolveChainInCatalog(
@@ -2593,7 +3010,19 @@ export class DelegationModelStrategy implements ModelStrategyProvider {
     profile?: string,
     catalog?: readonly ModelCatalogEntry[],
     currentModel?: string,
+    workerName?: string,
   ): string[] {
+    const workerOverride = workerName ? this.getWorkerFallbackOverride(workerName) : undefined;
+    if (workerOverride && workerOverride.length > 0) {
+      const effectiveWorkerChain = this.getEffectiveFallbackChain(profile, workerName);
+      const inCatalog = this.resolveChainInCatalog(effectiveWorkerChain, catalog);
+      return inCatalog.length > 0 || !catalog ? inCatalog : [...effectiveWorkerChain];
+    }
+    if (this.isIsolatedModelChainProfile(profile)) {
+      const ownChain = this.getPriorityChain(profile);
+      const inCatalog = this.resolveChainInCatalog(ownChain, catalog);
+      return inCatalog.length > 0 || !catalog ? inCatalog : [...ownChain];
+    }
     const profileChain = this.getPriorityChain(profile);
     const inProfile = this.resolveChainInCatalog(profileChain, catalog);
 
@@ -2743,6 +3172,7 @@ export class DelegationModelStrategy implements ModelStrategyProvider {
     if (!model?.trim()) {
       this.cooldowns.clear();
       this.observationWindows.clear();
+      this.activeStudioHoldModels.clear();
       this.lastTemporaryModels.clear();
       this.retryCycles.clear();
       this.rotationCursors.clear();
@@ -2795,6 +3225,7 @@ export class DelegationModelStrategy implements ModelStrategyProvider {
     this.pruneExpiredCooldowns(now);
 
     const profileKey = context.profile?.trim().toLowerCase();
+    const isolated = this.isIsolatedModelChainProfile(context.profile);
     const isLeafProfile = profileKey === "worker" || profileKey === "read-only";
     const pairs = this.errorHandling.webToStudioPairs ?? DEFAULT_WEB_TO_STUDIO_PAIRS;
     const studioPair = resolveWebStudioPair(model, pairs, "toStudio");
@@ -2803,7 +3234,8 @@ export class DelegationModelStrategy implements ModelStrategyProvider {
     // Hard gateway errors (5xx/429/401, EOF, Bad Gateway) follow normal chain fallback.
     // Applies to any profile (including a leaf explicitly switched to a paired `*-web` model).
     const webDegeneration = Boolean(
-      studioPair &&
+      !isolated &&
+        studioPair &&
         !quotaExhausted &&
         classified.category !== "RATE_LIMIT" &&
         errCodes.length === 0 &&
@@ -2811,21 +3243,27 @@ export class DelegationModelStrategy implements ModelStrategyProvider {
         !/bad\s*gateway|internal\s*server|unexpected\s+eof|stream\s+reading|host_call_failed|protected\s+request\s+network|timed\s*out|timeout|fetch\s+failed/i.test(errorText),
     );
 
-    let chain = this.resolveEffectiveChain(context.profile, context.catalog, model);
+    const hasWorkerOverride = Boolean(
+      context.workerName && this.getWorkerFallbackOverride(context.workerName)?.length,
+    );
+    const hasProfileOverride = Boolean(profileKey && this.profileFallbackOverrides.has(profileKey));
+    let chain = this.resolveEffectiveChain(context.profile, context.catalog, model, context.workerName);
     let inChainIdx = chain.findIndex((m) => this.match(m, model));
     const isExtraFallback =
-      !this.hasLegacyOverride && this.isExtraFallbackModel(model, context.profile);
+      !isolated && !this.hasLegacyOverride && this.isExtraFallbackModel(model, context.profile);
 
     // A paired `*-web` manually selected on a leaf can sit outside the automatic leaf chain;
     // implicit degeneration must still borrow its paired `-studio` self-heal.
-    if (inChainIdx < 0 && !isExtraFallback && !(webDegeneration && studioPair)) {
+    // Isolated profiles stay inside their own chain: off-chain manual models still get cooled
+    // down, but never borrow a pairing or another pool as fallback.
+    if (!isolated && inChainIdx < 0 && !isExtraFallback && !(webDegeneration && studioPair) && !hasWorkerOverride) {
       return { triggered: false };
     }
     // An explicitly requested model outside the leaf chain still cascades into the leaf chain
     // when the caller omits `profile` (leaf-default call sites) or is an explicit leaf profile.
     // Never borrow the leaf chain for an explicit non-leaf profile such as `orchestrator`,
-    // even when the caller passes a reduced catalog.
-    if (isExtraFallback && (inChainIdx < 0 || !profileKey) && (!profileKey || isLeafProfile)) {
+    // or when the worker has an explicit per-worker fallback override.
+    if (!hasWorkerOverride && isExtraFallback && (inChainIdx < 0 || !profileKey) && (!profileKey || isLeafProfile)) {
       const leafChain = this.profileChains.get("worker");
       if (leafChain?.length) {
         const resolvedLeaf = this.resolveChainInCatalog(leafChain, context.catalog);
@@ -2874,6 +3312,7 @@ export class DelegationModelStrategy implements ModelStrategyProvider {
     // Configured orchestrator-head probe-back (short cooldown + observation window).
     const probeBackProfile = this.probeBack?.profile ?? "orchestrator";
     const isProbeBackHead =
+      !isolated &&
       Boolean(this.probeBack) &&
       profileKey === probeBackProfile &&
       this.match(model, this.probeBack!.model);
@@ -2883,6 +3322,9 @@ export class DelegationModelStrategy implements ModelStrategyProvider {
     const studioHoldMs = webDegeneration
       ? this.nextProgressiveStudioHoldMs(profileKey ?? "orchestrator", now)
       : STUDIO_HOLD_MS;
+    if (webDegeneration && studioPair) {
+      this.activeStudioHoldModels.set(profileKey ?? "orchestrator", studioPair);
+    }
     const duration = webDegeneration
       ? studioHoldMs
       : isProbeBackHead && !quotaExhausted
@@ -2910,16 +3352,30 @@ export class DelegationModelStrategy implements ModelStrategyProvider {
       !this.findCooldownEntry(candidate, now, context.profile) &&
       !(inObservation && this.match(candidate, excludedTemporary));
     let nextHealthy: string | undefined;
-    if (webDegeneration && studioPair) {
+    if (isolated) {
+      nextHealthy = chain.find(
+        (candidate) => !this.match(candidate, canonicalFailed) && isHealthy(candidate),
+      );
+    } else if (webDegeneration && studioPair) {
       nextHealthy = studioPair;
     } else if (quotaExhausted && this.isFreeQuotaProtectedModel(model) && profileKey !== "daemon" && this.freeMutualBackupPool().length) {
-      nextHealthy = this.freeMutualBackupPool().find(
-        (free) => !this.match(free, model) && isHealthy(free),
+      const pool = this.freeMutualBackupPool();
+      const preferredFree = chain.find(
+        (candidate) =>
+          !this.match(candidate, model) &&
+          pool.some((free) => this.match(free, candidate)) &&
+          isHealthy(candidate),
       );
+      nextHealthy =
+        preferredFree ??
+        pool.find((free) => !this.match(free, model) && isHealthy(free));
     } else if (inChainIdx >= 0) {
       // When a free-pool model hits a non-quota error and a free mutual-backup peer exists in
-      // this chain (e.g. heavy-free on orchestrator -> k-free), prefer the healthy free peer.
+      // this chain (e.g. heavy-free on orchestrator -> k-free), prefer the healthy free peer
+      // unless an explicit per-worker or profile-level fallback order override is active.
       if (
+        !hasWorkerOverride &&
+        !hasProfileOverride &&
         !quotaExhausted &&
         profileKey !== "daemon" &&
         this.freeMutualBackupPool().some((free) => this.match(free, model))
@@ -3011,7 +3467,7 @@ export class DelegationModelStrategy implements ModelStrategyProvider {
     this.pruneExpiredCooldowns(now);
 
     const candidateChains: string[][] = [
-      this.resolveEffectiveChain(context.profile, context.catalog, fromModel),
+      this.resolveEffectiveChain(context.profile, context.catalog, fromModel, context.workerName),
     ];
     if (!context.profile?.trim()) {
       for (const otherChain of this.profileChains.values()) {
@@ -3071,6 +3527,28 @@ export class DelegationModelStrategy implements ModelStrategyProvider {
     const now = this.now();
     this.pruneExpiredCooldowns(now);
 
+    const hasWorkerOverride = Boolean(
+      context?.workerName && this.getWorkerFallbackOverride(context.workerName)?.length,
+    );
+    if (this.isIsolatedModelChainProfile(profile)) {
+      const ownChain = this.resolveEffectiveChain(profile, catalog, undefined, context?.workerName);
+      const head = ownChain[0];
+      const healthy = ownChain.find(
+        (candidate) => !this.findCooldownEntry(candidate, now, profile),
+      );
+      if (!healthy) {
+        return {
+          ...(head ? { preferredModel: head } : {}),
+          reason: ownChain.length === 0 ? "isolated_model_chain_empty" : "all_models_in_cooldown",
+        };
+      }
+      return {
+        model: healthy,
+        ...(head ? { preferredModel: head } : {}),
+        ...(healthy === head || !head ? {} : { fallbackFrom: head, reason: "preferred_model_in_cooldown" }),
+      };
+    }
+
     const profileKey = profile?.trim().toLowerCase();
     const hasExplicitProfileChain = Boolean(profileKey && this.profileChains.has(profileKey));
     const hasLeafPolicy =
@@ -3081,19 +3559,21 @@ export class DelegationModelStrategy implements ModelStrategyProvider {
       Boolean(this.overflow);
     const isLeafProfile = !profileKey || profileKey === "worker" || profileKey === "read-only";
     // Leaf scheduling only applies when no explicit chain was configured for this profile.
+    const hasProfileOverride = Boolean(profileKey && this.profileFallbackOverrides.has(profileKey));
     const explicitLeafChain =
       profileKey === "worker" || profileKey === "read-only"
-        ? Boolean(this.modelPolicy.profileChains?.[profileKey]) ||
+        ? hasProfileOverride ||
+          Boolean(this.modelPolicy.profileChains?.[profileKey]) ||
           Boolean(
             this.modelPolicy.fallbackChain?.length &&
               (this.modelPolicy.profileChains?.[profileKey]?.length ?? 0) > 0,
           )
         : false;
-    if (isLeafProfile && hasLeafPolicy && !explicitLeafChain) {
+    if (!hasWorkerOverride && isLeafProfile && hasLeafPolicy && !explicitLeafChain) {
       return this.selectLeafModel(catalog, profile, this.effectiveCounts(context), now);
     }
 
-    const chain = this.resolveEffectiveChain(profile, catalog);
+    const chain = this.resolveEffectiveChain(profile, catalog, undefined, context?.workerName);
     if (chain.length === 0) {
       return {};
     }
@@ -3167,6 +3647,9 @@ export class DelegationModelStrategy implements ModelStrategyProvider {
     );
 
     const originalPreferred = this.normalize(binding.preferredModel ?? binding.fallbackFrom);
+    if (this.isIsolatedModelChainProfile(binding.profile) && originalPreferred && !chain.some((m) => this.match(m, originalPreferred))) {
+      return undefined;
+    }
     if (
       originalPreferred &&
       !chain.some((m) => this.match(m, originalPreferred)) &&

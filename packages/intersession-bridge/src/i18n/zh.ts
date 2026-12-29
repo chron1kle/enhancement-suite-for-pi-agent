@@ -89,7 +89,13 @@ const SUBCOMMAND_HELP = {
     desc: "打开多会话交互式模型混音器浮层。",
     syntax: "/{cmd} model",
     examples: "/{cmd} model",
-    notes: "streaming 期间可用；快捷键 Ctrl+Alt+M 直唤。",
+    notes: "streaming 期间可用；快捷键 Shift+Alt+M 直唤；Alt+O 切换双层 Fallback 排序（Ctrl+S/Alt+S 保存当前实例，Ctrl+Shift+S/Alt+Shift+S 二次确认后覆写整个 profile）。",
+  },
+  "schedule-policy": {
+    desc: "打开调度策略编辑面板，管理默认模板与全部有效 orchestrator 的 Scheduling Policy 分区。",
+    syntax: "/{cmd} schedule-policy",
+    examples: "/{cmd} schedule-policy",
+    notes: "streaming 期间可用；编辑写入需写租约。Slot 0 为持久化默认模板；Ctrl+S/Alt+S 保存当前目标，Ctrl+Shift+S/Alt+Shift+S 覆写平级（默认模板卡位为全部），Ctrl+Shift+A/Alt+Shift+A 二次确认后覆写全部有效 orchestrator。",
   },
   answer: {
     desc: "回复或取消指定 Worker 的挂起 ask_user / UI 提问。",
@@ -153,14 +159,14 @@ export const zh: Messages = {
     delegationSyntaxLines: (cmd) => [
       `  /${cmd} on [resume|renew]  |  /${cmd} off  |  /${cmd} status [worker]  |  /${cmd} takeover  |  /${cmd} renew | resume | pause`,
       `  /${cmd} bind name=<w> cwd=<dir> [backend=...] [profile=...]  |  /${cmd} unbind <w> [discard|suspend]  |  /${cmd} discard <w...|all>`,
-      `  /${cmd} history <w> [...]  |  /${cmd} expand [on|off|1..20]  |  /${cmd} model  |  /${cmd} errors list|test|set|reset|edit|help`,
+      `  /${cmd} history <w> [...]  |  /${cmd} expand [on|off|1..20]  |  /${cmd} model  |  /${cmd} schedule-policy  |  /${cmd} errors list|test|set|reset|edit|help`,
       `  /${cmd} answer <w> <text> [requestId=...] [--cancel]  |  /${cmd} direct-steer <w> <instruction>  |  /${cmd} resident restart|reset|status`,
       `  /${cmd} freeze [on|off|toggle|status] [sec]  |  /${cmd} unfreeze [sec]  |  /${cmd} stop [soft|force|clear]  |  /axioms`,
       `  /${cmd} gc [workers...] [discarded|all] [preview] [force]  |  /${cmd} delete [--confirm]`,
       `  /${cmd} help | --help | -h  |  /${cmd} <subcmd> help`,
     ],
     delegationShortcuts:
-      "Ctrl+Alt+O 切换树/编辑器焦点 · Ctrl+Alt+M 模型混音器（Alt+T 思考档位 / Alt+P Pin / Alt+R 强切恢复） · Alt+Shift+Q 暂存草稿 (/hold)",
+      "Ctrl+Alt+O 切换树/编辑器焦点 · Shift+Alt+M 模型混音器（Alt+T 思考档位 / Alt+P Pin / Alt+R 强切恢复 / Alt+O 双层 Fallback 排序） · Alt+H 折叠/展开离线会话 · Alt+Shift+Q 暂存草稿 (/hold)",
     delegationExamples: (cmd) =>
       `【常用示例】/${cmd} on  |  /${cmd} status  |  /${cmd} gc preview  |  /${cmd} bind help`,
     delegationNotes:
@@ -214,9 +220,70 @@ export const zh: Messages = {
   },
   mixer: {
     shortcutHint:
-      "←/→ 或 Tab 切换 · ↑/↓ 模型 · 输入过滤 · Alt+T 思考档位 · Alt+P Pin · Enter 应用 · Alt+R 强切恢复 · Esc 关闭",
+      "Tab/Shift+Tab · Alt+T 思考 · Alt+P Pin · Alt+R 恢复 · Alt+O 排序 · Enter · Esc · Shift+Alt+M",
+    tabHint: "Tab/Shift+Tab",
+    filterEmpty: (total) => `Filter: (输入关键词过滤) · 共 ${total} 个模型`,
+    filterActive: (query, matched, total) => `filter: ${query} · ${matched}/${total} 个模型`,
+    columns: {
+      pri: "PRI",
+      model: "MODEL",
+      thinking: "THINKING",
+      state: "STATE/FLAGS",
+      usage: "USAGE",
+    },
     recoverOnlyPiRpc: "Alt+R 仅适用于活跃的 pi-rpc 子会话",
     pinNa: "Pin 对主会话和 agy-cli 子会话不适用",
+    pinSaved: (pin) => `Pin: ${pin ? "ON" : "OFF"}（已持久化）`,
+    readOnly: "当前处于副窗口只读态，请先运行 /delegation takeover。",
+    fallbackTitle: "双层 Fallback 排序",
+    fallbackHint:
+      "Alt+O 退出 · Enter/Space 切换选中 · Ctrl+S/Alt+S 保存当前实例 · Ctrl+Shift+S/Alt+Shift+S 保存整 profile · Esc 关闭",
+    fallbackUnsaved: "存在未保存修改",
+    fallbackSavedWorker: (name) => `${name}: 已保存当前实例 Fallback 排序`,
+    fallbackSavedProfile: (profile) => `${profile}: 已保存整个 profile 的 Fallback 链`,
+    fallbackConfirmTitle: "确认覆写整个 profile 的 Fallback 链？",
+    fallbackConfirmSummary:
+      "该操作将替换当前 profile 下所有节点的 Fallback 链，是否继续？",
+  },
+  confirmModal: {
+    confirm: "确定（继续）",
+    cancel: "取消（返回）",
+    hint: "↑/↓/Tab 切换 · Enter 确认 · Esc 取消",
+  },
+  tree: {
+    offlineHidden: (count) => `已隐藏离线 (${count})`,
+    hideHint: "Alt+H 隐藏离线",
+    showHint: "Alt+H 展开离线",
+  },
+  schedulePolicy: {
+    defaultTemplateTitle: "调度策略 — 默认模板",
+    defaultTemplateTab: "默认模板",
+    workerTitle: (name, profile) => `调度策略 — ${name} [${profile}]`,
+    unsavedBadge: "存在未保存修改",
+    unsavedHint: "存在未保存修改",
+    savedHint: "已保存",
+    saving: "保存中…",
+    readOnly: "当前处于副窗口只读态，请先运行 /delegation takeover。",
+    noTargets: "未找到有效 orchestrator",
+    tabHint: "Tab/Shift+Tab 或 Alt+←/→ 切换目标 · ↑/↓/←/→ 移动 · Enter 换行 · PgUp/PgDn 翻页",
+    defaultShortcutHint:
+      "Ctrl+S/Alt+S 保存默认模板 · Ctrl+Shift+S/Alt+Shift+S 覆写全部有效 orchestrator · Esc 关闭",
+    workerShortcutHint:
+      "Ctrl+S/Alt+S 保存当前 · Ctrl+Shift+S/Alt+Shift+S 覆写同父平级 · Ctrl+Shift+A/Alt+Shift+A 覆写全部 · Esc 关闭",
+    unsavedTitle: "放弃未保存修改？",
+    unsavedExitSummary: "存在未保存修改，确定放弃并关闭面板吗？",
+    unsavedSwitchSummary: "存在未保存修改，确定放弃并切换目标吗？",
+    overwriteAllTitle: "覆写全部有效 orchestrator？",
+    overwriteAllSummary:
+      "将覆写全部有效 orchestrator（在线 + offline(suspended)）的 Scheduling Policy 分区，是否继续？",
+    overwriteSiblingsTitle: "覆写同父平级 orchestrator？",
+    overwriteSiblingsSummary:
+      "将覆写同一父节点下全部有效平级 orchestrator 的 Scheduling Policy 分区，是否继续？",
+    charLimitError: (got, max) => `HANDBOOK.md 超出 ${max} 字符上限（当前 ${got}）。`,
+    savedDefault: (chars) => `默认模板已保存（${chars} 字符）。`,
+    savedWorker: (name, chars) => `${name}: Scheduling Policy 已保存（${chars} 字符）。`,
+    overwritten: (count) => `已覆写 ${count} 个 orchestrator。`,
+    saveFailed: (err) => `保存失败: ${err}`,
   },
   tuiBanner: {
     slashDisabled: (rootActor) => `子会话已禁用 slash 命令；请在下方树切回 ${rootActor} 执行`,
@@ -277,6 +344,6 @@ export const zh: Messages = {
       `Delegation Mode: ${toolName} 不能直接调用，请通过 delegate_task 委派给已绑定 Worker。`,
     delegationModeBlockedShell: (command) => `Delegation Mode 禁止前台 shell: ${command}`,
     delegationControlLine: (cmd) =>
-      `委派控制面：/${cmd} on|off|status|takeover|errors|history|expand|bind|unbind|discard|resident|model|answer|direct-steer|freeze|unfreeze|stop|gc|delete|help|/axioms`,
+      `委派控制面：/${cmd} on|off|status|takeover|errors|history|expand|bind|unbind|discard|resident|model|schedule-policy|answer|direct-steer|freeze|unfreeze|stop|gc|delete|help|/axioms`,
   },
 };

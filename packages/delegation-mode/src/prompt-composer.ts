@@ -32,6 +32,9 @@ export interface LeafSystemPromptContextLike {
   workerName?: string;
   readOnly?: boolean;
   tools?: readonly string[];
+  noTools?: boolean;
+  noExtensions?: boolean;
+  isolatedModelChain?: boolean;
 }
 
 export interface RuntimeConfigCardHeavySlot {
@@ -149,7 +152,19 @@ export const ROLE_PROMPT_TEMPLATES: Readonly<Record<string, string>> = {
   orchestrator: "orchestrator.md",
   daemon: "daemon.md",
   worker: "worker.md",
+  asking: "asking.md",
 };
+
+/**
+ * Pure Q&A profiles carry no tools/extensions and must receive a verbatim minimal prompt:
+ * no runtime configuration card, coding rules, overlays or private local increments.
+ */
+export function isPureQaPromptProfile(
+  profile: string,
+  ctx?: Pick<LeafSystemPromptContextLike, "noTools" | "noExtensions">,
+): boolean {
+  return profile === "asking" || (ctx?.noTools === true && ctx?.noExtensions === true);
+}
 
 const DEFAULT_BASE_DIR = dirname(fileURLToPath(import.meta.url));
 
@@ -179,6 +194,7 @@ function readRoleTemplate(ctx: LeafSystemPromptContextLike, fileName: string): s
     ...(snapshot ? [join(snapshot, fileName), join(snapshot, "base-templates", fileName)] : []),
     ...(profile ? [join(profile, fileName)] : []),
     join(DEFAULT_BASE_DIR, fileName),
+    join(DEFAULT_BASE_DIR, "..", fileName),
   ];
   for (const candidate of candidates) {
     if (existsSync(candidate)) return readFileSync(candidate, "utf8").trimEnd();
@@ -547,6 +563,12 @@ export function resolveRoleSystemPrompt(
   const profile = ctx?.profile?.trim().toLowerCase() ?? "";
   const backend = ctx?.backend?.trim().toLowerCase() ?? "";
   if (!profile) return undefined;
+
+  if (isPureQaPromptProfile(profile, ctx)) {
+    const templateName = ROLE_PROMPT_TEMPLATES[profile];
+    const base = templateName ? readRoleTemplate(ctx ?? {}, templateName) : undefined;
+    return base === undefined ? undefined : { content: `${base.trimEnd()}\n` };
+  }
 
   if (isLeafPromptProfile(profile)) {
     if (!isLeafPromptBackend(backend)) return undefined;

@@ -96,6 +96,8 @@ export interface ModelPriorityContext {
   profile?: string;
   catalog?: readonly ModelCatalogEntry[];
   backend?: string;
+  /** Optional worker instance name for per-worker fallback override resolution. */
+  workerName?: string;
   /** Live counts of active (non-offline) workers by normalized model id. */
   activeCountsByModel?: Record<string, number>;
   /** Live counts of active (non-offline) workers by profile id. */
@@ -451,6 +453,20 @@ export interface AutoFallbackSuppressionDecision {
   skipCooldown?: boolean;
 }
 
+/** Optional context passed to `ModelStrategyProvider.getModelStatusHints`. */
+export interface ModelStatusHintsContext {
+  profile?: string;
+  backend?: string;
+}
+
+/** Optional read-only runtime status hint for a single model (policy-owned). */
+export interface ModelStatusHint {
+  /** Remaining `-web -> -studio` temporary hold in milliseconds. */
+  studioHoldRemainingMs?: number;
+  /** Concise policy-owned display tags (e.g. `free`, `heavy`, `primary`, `pool`). */
+  tags?: readonly string[];
+}
+
 export interface ModelStrategyProvider {
   readonly cooldownMs: number;
   readonly preferredModel: string;
@@ -459,6 +475,17 @@ export interface ModelStrategyProvider {
   formatShortModelLabel?(model: string): string;
   getPriorityChain(profile?: string): string[];
   getProfileChains(): Record<string, string[]>;
+  /** M10.15: per-worker (single-instance) fallback order override (empty clears). */
+  setWorkerFallbackOverride?(workerName: string, models?: readonly string[]): void;
+  getWorkerFallbackOverride?(workerName: string): string[] | undefined;
+  clearWorkerFallbackOverride?(workerName?: string): void;
+  /** M10.15: profile-level fallback chain override (empty restores baseline). */
+  setProfileFallbackChain?(profile: string, models?: readonly string[]): void;
+  getProfileFallbackChain?(profile: string): string[] | undefined;
+  /** M10.15 U3-A: clear all profile overrides and restore baselines (branch reload isolation). */
+  clearProfileFallbackChains?(): void;
+  /** M10.15: effective fallback chain (worker override > profile chain). */
+  getEffectiveFallbackChain?(profile?: string, workerName?: string): string[];
   isPreferredModel(model?: string, profile?: string): boolean;
   isFallbackModel(model?: string, profile?: string): boolean;
   isModelInCooldown(model: string): boolean;
@@ -466,6 +493,15 @@ export interface ModelStrategyProvider {
   getActiveCooldowns(profile?: string): ActiveModelCooldown[];
   getCooldownStatus(profile?: string): ModelCooldownStatus;
   clearCooldown(model?: string): void;
+  /**
+   * Optional read-only hook returning per-model runtime status hints (e.g. temporary
+   * `-web -> -studio` hold remaining ms and concise policy tags) without coupling
+   * the bridge kernel to policy internals or private model identifiers.
+   */
+  getModelStatusHints?(
+    modelIds?: readonly string[],
+    context?: ModelStatusHintsContext,
+  ): Record<string, ModelStatusHint>;
   selectDefaultModel(
     catalog?: readonly ModelCatalogEntry[],
     profile?: string,
@@ -576,6 +612,14 @@ export interface ProfilePolicySpec {
   branchMemoryLight?: boolean;
   /** Enables explicit three-state context phase control and #1..#N multi-segment consecutive node substitution. */
   contextPhaseControl?: boolean;
+  /** Physical zero-tool mode: allows empty tool sets, skips governance tool merging, and passes `--no-tools` to `pi-rpc`. */
+  noTools?: boolean;
+  /** Physical zero-extension mode: passes `--no-extensions` to `pi-rpc` and disables extension-backed governance env flags. */
+  noExtensions?: boolean;
+  /** Explicit `false` forces `PI_SELF_COMPACTION_DISABLED="1"` and sets `capabilityBook.selfCompaction = false`. */
+  selfCompaction?: boolean;
+  /** Isolated model chain: skips leaf `-web -> -studio` rewriting on explicit `model` and refuses silent fallback on default-model selection failure. */
+  isolatedModelChain?: boolean;
 }
 
 export interface TopologyPolicySpec {
@@ -791,6 +835,7 @@ export interface ModePolicy {
     rule: ErrorRule;
     model?: string;
     profile?: string;
+    workerName?: string;
     backend?: string;
     catalog?: readonly ModelCatalogEntry[];
     action: ErrorRuleAction;

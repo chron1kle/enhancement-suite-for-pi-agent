@@ -202,7 +202,7 @@ test("bidirectional SPI late-binding works in both [bridge, policy] and [policy,
       );
       assert.deepEqual(
         first.shortcuts.map((s) => s.key),
-        ["ctrl+alt+p", "ctrl+alt+m", "alt+shift+q"],
+        ["ctrl+alt+p", "shift+alt+m", "alt+shift+q"],
       );
       assert.equal(first.tools.length, 12, "expected 12 foreground control tools");
       assert.ok(first.events.some((e) => e.event === "before_agent_start"));
@@ -255,7 +255,7 @@ test("bidirectional SPI late-binding works in both [bridge, policy] and [policy,
       );
       assert.deepEqual(
         second.shortcuts.map((s) => s.key),
-        ["ctrl+alt+p", "ctrl+alt+m", "alt+shift+q"],
+        ["ctrl+alt+p", "shift+alt+m", "alt+shift+q"],
       );
       assert.equal(second.tools.length, 12);
       await second.commands[0]!.opts.handler("on", second.ctx);

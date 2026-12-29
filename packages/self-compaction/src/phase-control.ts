@@ -2,6 +2,8 @@ import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { UserMessage } from "@earendil-works/pi-ai";
 import type { ExtensionContext, SessionEntry } from "@earendil-works/pi-coding-agent";
 import { extractMessageRecord } from "./record-guards.ts";
+import { getMessages } from "./i18n/index.ts";
+import { WORKING_MEMORY_HIGH_WATER_TOKENS } from "./outline.ts";
 import { messageIdentitySignature } from "./message-identity.ts";
 import {
   isExternalUserMessage,
@@ -597,9 +599,16 @@ export function collectHeavyPhaseNodes(
   const maxItems = options?.maxItems ?? PHASE_HEAVY_NODE_MAX_ITEMS;
   if (maxItems <= 0) return [];
 
+  // Deduct stubbed payload volume so already-stubbed toolResults are not re-listed as heavy.
+  const stubById = new Map(analysis.activeStubToolResults.map((s) => [s.entryId, s]));
+  const stubByToolCallId = new Map<string, (typeof analysis.activeStubToolResults)[number]>();
+  for (const stub of analysis.activeStubToolResults) {
+    if (stub.toolCallId) stubByToolCallId.set(stub.toolCallId, stub);
+  }
+
   const heavy: PhaseHeavyNodeInfo[] = [];
   for (const group of groups) {
-    if (group.info.protected) continue;
+    if (group.info.protected || group.isFold) continue;
     let chars = 0;
     let estimatedTokens = 0;
     const charsByTool = new Map<string, number>();
@@ -611,10 +620,18 @@ export function collectHeavyPhaseNodes(
       estimatedTokens += slot.estimatedTokens;
       for (const msg of slot.visibleMessages) {
         const msgChars = visibleMessageChars(msg);
-        chars += msgChars;
         const m = extractMessageRecord(msg as unknown as Record<string, unknown>);
+        const stub =
+          (m.role === "toolResult" && typeof m.toolCallId === "string"
+            ? stubByToolCallId.get(m.toolCallId)
+            : undefined) ?? stubById.get(slot.entry.id);
+        const stubSaved = stub ? Math.max(0, stub.originalTokens - stub.summaryTokens) : 0;
+        // 4 chars per token is a safe upper bound on removed payload size.
+        const effectiveChars = stubSaved > 0 ? Math.max(0, msgChars - stubSaved * 4) : msgChars;
+        if (stubSaved > 0) estimatedTokens = Math.max(0, estimatedTokens - stubSaved);
+        chars += effectiveChars;
         if (m.role === "toolResult" && typeof m.toolName === "string") {
-          charsByTool.set(m.toolName, (charsByTool.get(m.toolName) ?? 0) + msgChars);
+          charsByTool.set(m.toolName, (charsByTool.get(m.toolName) ?? 0) + effectiveChars);
         } else if (m.role === "assistant" && Array.isArray(m.content)) {
           for (const block of m.content) {
             if (!block || typeof block !== "object") continue;
@@ -654,21 +671,34 @@ export function formatHeavyPhaseNodeIndex(
     .join(", ")}]`;
 }
 
+export interface PhaseStatusHudHighWaterInput {
+  estimatedTokens?: number;
+  heavyOutputCount?: number;
+}
+
 /** Format the compact single-line `[Phase Status]` ephemeral HUD. */
 export function formatPhaseStatusHud(
   snapshot: PhaseStateSnapshot,
   maxNode: number,
   nowMs: number = Date.now(),
   heavyNodes: readonly PhaseHeavyNodeInfo[] = [],
+  highWater?: PhaseStatusHudHighWaterInput,
 ): string {
   const elapsed = formatElapsedDuration(Math.max(0, nowMs - snapshot.updatedAtMs));
   const nodeRange = maxNode > 0 ? `#1..#${maxNode}` : "none";
   const heavyIndex = formatHeavyPhaseNodeIndex(heavyNodes);
+  const zeroHeavyNote =
+    highWater?.estimatedTokens !== undefined &&
+    highWater.estimatedTokens >= WORKING_MEMORY_HIGH_WATER_TOKENS &&
+    (highWater.heavyOutputCount ?? 0) === 0
+      ? ` | ${getMessages().phaseStatusHighWaterZeroHeavy}`
+      : "";
   return (
     `${PHASE_STATUS_HUD_PREFIX}] phase=${snapshot.phase} | ` +
     `last_updated=${snapshot.updatedAt} (elapsed=${elapsed}, turns=${snapshot.turnsSinceUpdate}) | ` +
     `visible_nodes=${nodeRange}` +
     (heavyIndex ? ` | ${heavyIndex}` : "") +
+    zeroHeavyNote +
     ` | ` +
     `tip: call phase_transition(phase, replacements?) on phase switch to prune completed history or detours`
   );
@@ -679,10 +709,11 @@ export function buildPhaseStatusHudMessage(
   maxNode: number,
   nowMs: number = Date.now(),
   heavyNodes: readonly PhaseHeavyNodeInfo[] = [],
+  highWater?: PhaseStatusHudHighWaterInput,
 ): UserMessage {
   return {
     role: "user",
-    content: [{ type: "text", text: formatPhaseStatusHud(snapshot, maxNode, nowMs, heavyNodes) }],
+    content: [{ type: "text", text: formatPhaseStatusHud(snapshot, maxNode, nowMs, heavyNodes, highWater) }],
     timestamp: nowMs,
   };
 }
@@ -743,6 +774,16 @@ export function buildPhaseBacklogHint(input: PhaseBacklogHintInput): string | un
   }
   if (archivableTaskIds.length > 0) {
     actions.push(`archiveTasks ${archivableTaskIds.slice(0, 2).map((id) => `["${id}"]`).join(", ")}`);
+  }
+
+  // Pure high-water zero-heavy case: medium-sized history accumulation, not one oversized output.
+  // Coordinate the wording with the [Working Memory] / [Phase Status] HUD blind-spot note.
+  if (ctxTokens >= WORKING_MEMORY_HIGH_WATER_TOKENS && heavyNodes.length === 0) {
+    const ctxK = Math.round(ctxTokens / 1000);
+    const taskAction = archivableTaskIds.length > 0
+      ? `; consider archiveTasks ${archivableTaskIds.slice(0, 2).map((id) => `["${id}"]`).join(", ")}`
+      : "";
+    return `Tip (optional): pruneable backlog (${signals.join(", ")}); ${getMessages().phaseBacklogPureHighHint(ctxK)}${taskAction}.`;
   }
 
   return `Tip (optional): pruneable backlog (${signals.join(", ")}); consider ${actions.join("; ")}.`;

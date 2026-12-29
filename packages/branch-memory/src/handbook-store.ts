@@ -13,13 +13,17 @@ import { isSessionWritable, readOnlySecondaryMessage } from "./session-lease-gua
 import { getMessages } from "./i18n/index.ts";
 import { isCompanionInitialized, writeTextFileAtomic } from "./storage.ts";
 import {
+  ACTIVE_DECISIONS_SECTION,
   EXPLORATION_TRAIL_COLD_THRESHOLD,
   EXPLORATION_TRAIL_SECTION,
   HANDBOOK_SECTIONS,
+  LEGACY_ACTIVE_DECISIONS_SECTION,
   MAX_HANDBOOK_CHARS,
+  SCHEDULING_POLICY_SECTION,
   USER_AMENDED_SECTION,
   type BranchMemoryPaths,
   type HandbookSection,
+  type HandbookSectionInput,
   type InteractionIndexRecord,
 } from "./types.ts";
 
@@ -28,13 +32,15 @@ export const DEFAULT_HANDBOOK_TEMPLATE = [
   "",
   "## Tacit Conventions",
   "",
-  "## Active Decisions & Scheduling Overrides",
+  `## ${ACTIVE_DECISIONS_SECTION}`,
   "",
   `## ${EXPLORATION_TRAIL_SECTION}`,
   "",
   "## Open / Suspended Questions",
   "",
   `## ${USER_AMENDED_SECTION}`,
+  "",
+  `## ${SCHEDULING_POLICY_SECTION}`,
   "",
 ].join("\n");
 
@@ -67,7 +73,7 @@ export type HandbookUpdateAction =
 
 export interface HandbookUpdateInput {
   action: HandbookUpdateAction;
-  section?: HandbookSection;
+  section?: HandbookSectionInput;
   content?: string;
   match?: string;
   allowUserAmended?: boolean;
@@ -113,6 +119,16 @@ interface FenceState {
 }
 
 const CANONICAL_SECTION_SET = new Set<string>(HANDBOOK_SECTIONS);
+const SECTION_ALIAS_MAP = new Map<string, HandbookSection>([
+  [LEGACY_ACTIVE_DECISIONS_SECTION, ACTIVE_DECISIONS_SECTION],
+]);
+
+export function resolveCanonicalHandbookSection(section: string): HandbookSection | undefined {
+  if (CANONICAL_SECTION_SET.has(section)) {
+    return section as HandbookSection;
+  }
+  return SECTION_ALIAS_MAP.get(section);
+}
 
 export function normalizeLineEndings(text: string): string {
   return text.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
@@ -141,7 +157,7 @@ export function hasSubstantiveHandbookContent(markdown: string): boolean {
     if (trimmed === "# Branch Handbook") continue;
     if (trimmed.startsWith("## ")) {
       const heading = trimmed.slice(3).trim();
-      if (CANONICAL_SECTION_SET.has(heading)) continue;
+      if (resolveCanonicalHandbookSection(heading) !== undefined) continue;
     }
     if (/^<!--[\s\S]*-->$/.test(trimmed)) continue;
     if (/^(?:-\s*)?(?:\(none\)|\(empty\)|none|tbd|_empty_)$/i.test(trimmed)) continue;
@@ -217,7 +233,8 @@ export function parseHandbookMarkdown(markdown: string): ParsedHandbook {
     const inFence = wasInFence || activeFence !== undefined;
 
     if (!inFence && line.startsWith("## ")) {
-      const title = line.slice(3).trim();
+      const rawTitle = line.slice(3).trim();
+      const title = resolveCanonicalHandbookSection(rawTitle) ?? rawTitle;
       currentSection = title;
       if (!sections.has(title)) {
         sections.set(title, []);
@@ -1012,7 +1029,8 @@ function prepareHandbookUpdate(
       amendedModified = true;
     }
   } else if (input.action === "replace_section") {
-    if (!input.section || !CANONICAL_SECTION_SET.has(input.section)) {
+    const resolvedSection = input.section ? resolveCanonicalHandbookSection(input.section) : undefined;
+    if (!resolvedSection) {
       return {
         kind: "outcome",
         outcome: {
@@ -1023,7 +1041,7 @@ function prepareHandbookUpdate(
         },
       };
     }
-    if (input.section === USER_AMENDED_SECTION && !allowUserAmended) {
+    if (resolvedSection === USER_AMENDED_SECTION && !allowUserAmended) {
       return { kind: "outcome", outcome: userAmendedProtectedError(current.length) };
     }
     if (typeof input.content !== "string") {
@@ -1039,13 +1057,14 @@ function prepareHandbookUpdate(
     }
     const parsed = parseHandbookMarkdown(current);
     const bodyLines = trimBlankEdgeLines(normalizeLineEndings(input.content).split("\n"));
-    parsed.sections.set(input.section, bodyLines);
+    parsed.sections.set(resolvedSection, bodyLines);
     nextText = serializeHandbook(parsed);
-    if (input.section === USER_AMENDED_SECTION) {
+    if (resolvedSection === USER_AMENDED_SECTION) {
       amendedModified = true;
     }
   } else if (input.action === "append_item") {
-    if (!input.section || !CANONICAL_SECTION_SET.has(input.section)) {
+    const resolvedSection = input.section ? resolveCanonicalHandbookSection(input.section) : undefined;
+    if (!resolvedSection) {
       return {
         kind: "outcome",
         outcome: {
@@ -1056,7 +1075,7 @@ function prepareHandbookUpdate(
         },
       };
     }
-    if (input.section === USER_AMENDED_SECTION && !allowUserAmended) {
+    if (resolvedSection === USER_AMENDED_SECTION && !allowUserAmended) {
       return { kind: "outcome", outcome: userAmendedProtectedError(current.length) };
     }
     const items = typeof input.content === "string" ? formatAppendItemLines(input.content) : [];
@@ -1072,10 +1091,10 @@ function prepareHandbookUpdate(
       };
     }
     const parsed = parseHandbookMarkdown(current);
-    const existing = trimBlankEdgeLines(parsed.sections.get(input.section) ?? []);
-    parsed.sections.set(input.section, [...existing, ...items]);
+    const existing = trimBlankEdgeLines(parsed.sections.get(resolvedSection) ?? []);
+    parsed.sections.set(resolvedSection, [...existing, ...items]);
     nextText = serializeHandbook(parsed);
-    if (input.section === USER_AMENDED_SECTION) {
+    if (resolvedSection === USER_AMENDED_SECTION) {
       amendedModified = true;
     }
   } else if (input.action === "remove_item") {
@@ -1091,7 +1110,8 @@ function prepareHandbookUpdate(
         },
       };
     }
-    if (input.section && !CANONICAL_SECTION_SET.has(input.section)) {
+    const resolvedSection = input.section ? resolveCanonicalHandbookSection(input.section) : undefined;
+    if (input.section && !resolvedSection) {
       return {
         kind: "outcome",
         outcome: {
@@ -1102,13 +1122,13 @@ function prepareHandbookUpdate(
         },
       };
     }
-    if (input.section === USER_AMENDED_SECTION && !allowUserAmended) {
+    if (resolvedSection === USER_AMENDED_SECTION && !allowUserAmended) {
       return { kind: "outcome", outcome: userAmendedProtectedError(current.length) };
     }
 
     const parsed = parseHandbookMarkdown(current);
-    const targetSections = input.section
-      ? [input.section]
+    const targetSections = resolvedSection
+      ? [resolvedSection]
       : parsed.sectionOrder.filter((sec) => allowUserAmended || sec !== USER_AMENDED_SECTION);
     let removed = 0;
 
@@ -1162,7 +1182,10 @@ function prepareHandbookUpdate(
     };
   }
 
-  const label = input.section ? `${input.action} (${input.section})` : input.action;
+  const labelSection = input.section
+    ? resolveCanonicalHandbookSection(input.section) ?? input.section
+    : undefined;
+  const label = labelSection ? `${input.action} (${labelSection})` : input.action;
   const commitMessage = amendedModified
     ? `handbook: ${label} [user-authorized]`
     : `handbook: ${label}`;
@@ -1264,7 +1287,7 @@ export async function applyHandbookUpdateAsync(
 }
 
 export const EMPTY_BRANCH_HANDBOOK_NOTICE =
-  `[Branch Handbook] Empty across all ${HANDBOOK_SECTIONS.length} sections (${HANDBOOK_SECTIONS.join(", ")}; max ${MAX_HANDBOOK_CHARS} chars). Background reference only—never shift focus from the user's primary task; write directly via \`handbook_update\` (\`replace_section\`/\`append_item\`) without calling \`action="read"\`.`;
+  `[Branch Handbook] Empty across all ${HANDBOOK_SECTIONS.length} sections (${HANDBOOK_SECTIONS.join(", ")}; max ${MAX_HANDBOOK_CHARS} chars). ${SCHEDULING_POLICY_SECTION}: modify this section with caution. Background reference only—never shift focus from the user's primary task; write directly via \`handbook_update\` (\`replace_section\`/\`append_item\`) without calling \`action="read"\`.`;
 
 /** Build the standalone transient `[Branch Handbook]` UserMessage with hot/cold projection and stable timestamp. */
 export function buildTransientHandbookMessage(options: {

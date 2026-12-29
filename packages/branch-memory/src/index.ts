@@ -1,4 +1,5 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
+import { existsSync } from "node:fs";
 import type {
   BeforeAgentStartEvent,
   BeforeAgentStartEventResult,
@@ -49,8 +50,11 @@ import {
 } from "./summary-extractor.ts";
 import { registerBranchMemoryTools } from "./tools.ts";
 import {
+  ACTIVE_DECISIONS_SECTION,
   EXPLORATION_TRAIL_COLD_THRESHOLD,
+  LEGACY_ACTIVE_DECISIONS_SECTION,
   MAX_HANDBOOK_CHARS,
+  SCHEDULING_POLICY_SECTION,
   USER_AMENDED_SECTION,
   type BranchMemoryExtensionOptions,
   type PendingForkContext,
@@ -167,6 +171,7 @@ export {
   parseHandbookMarkdown,
   projectHandbookForContext,
   readHandbookContent,
+  resolveCanonicalHandbookSection,
   writeHandbookAndCommit,
   writeHandbookAndCommitAsync,
   type HandbookMetadata,
@@ -187,12 +192,13 @@ export const BRANCH_HANDBOOK_PROTOCOL = [
   BRANCH_HANDBOOK_PROTOCOL_MARKER,
   "- Tail-recency & focus guardrail: `[Branch Handbook]` is mounted near the request tail strictly as background reference and standing constraints. Never let its tail position hijack, override, or shift your primary focus away from the user's current task.",
   "- Triggered reference & opportunistic correction: Continuously consult `[Branch Handbook]` and update it via `handbook_update` only when substantive changes occur—a new convention or decision is established, an existing note is falsified by facts, critical directories/paths/terminology/baselines are discovered, or an open question is resolved/superseded. Skip no-op writes on pure Q&A or unchanged turns.",
-  `- Five-section capture guide (concise, <= ${MAX_HANDBOOK_CHARS} chars total; hot/cold attention tiers):`,
+  `- Six-section capture guide (concise, <= ${MAX_HANDBOOK_CHARS} chars total; hot/cold attention tiers):`,
   "  - `Tacit Conventions` (hot): frequently used project directories and key file paths, definitions of high-frequency domain/codebase terms, and tacit reasoning or collaboration habits.",
-  "  - `Active Decisions & Scheduling Overrides` (hot): active firm decisions and scheduling/priority overrides.",
+  `  - \`${ACTIVE_DECISIONS_SECTION}\` (hot; legacy alias \`${LEGACY_ACTIVE_DECISIONS_SECTION}\` accepted): active firm decisions (scheduling policy lives in \`${SCHEDULING_POLICY_SECTION}\`).`,
   `  - \`Exploration Trail\` (cold-folded to first-line summaries when > ${EXPLORATION_TRAIL_COLD_THRESHOLD} chars; \`[P0]\` entries remain full/hot; disk full text always preserved): concise verified exploration baselines and factual findings.`,
   "  - `Open / Suspended Questions` (hot): unresolved or deferred questions pending closure.",
   `  - \`${USER_AMENDED_SECTION}\` (hot, protected): user-amended standing rules/preferences. NEVER modify or delete entries here (including via \`set_full\` or cross-section \`remove_item\`) without first asking the user and receiving explicit approval; only then call \`handbook_update\` with \`allowUserAmended: true\` (logged with \`user-authorized\`). \`/handbook\` direct human edits remain unrestricted.`,
+  `  - \`${SCHEDULING_POLICY_SECTION}\` (hot, agent-editable): natural-language scheduling policy rules. Modify this section with caution (no \`allowUserAmended\` hard lock, but avoid unintended policy churn).`,
   "- Optional inline tags & patrol: `[P0]` (pin hot), `[user]` (user-originated), and `[until: YYYY-MM-DD]` (review date). When a `[Patrol Hint]` flags expired `[until: ...]` tags or non-empty `Amended by user` entries, verify with the user (directly or via `ask_user`) at milestone closure or on factual conflict—never silently alter them.",
   '- Direct write without pre-read: The live handbook state (single-line empty-state notice or hot/cold projected content) is always mounted at `[Branch Handbook]` near the request tail. Update directly using `replace_section`, `append_item`, `remove_item` (or `set_full`); never call `handbook_update({ action: "read" })` before updating (reserve on-demand `read` strictly for cold-folded `Exploration Trail` details).',
 ].join("\n");
@@ -851,6 +857,13 @@ export function createBranchMemoryExtension(
           ensureCompanionInitialized(paths, DEFAULT_HANDBOOK_TEMPLATE, { lightMode });
         }
         recordHandbookCacheFromDisk(paths);
+      } else if (!lightMode && writable && existsSync(paths.handbookPath)) {
+        // M10.15 U3-A P1-1: a pre-seeded HANDBOOK.md on disk (e.g. an inherited
+        // Scheduling Policy for a fresh orchestrator) must initialize the companion
+        // repo on Turn 1 even when `.git/HEAD` does not exist yet. The existing
+        // HANDBOOK.md is preserved (template is only written when absent).
+        ensureCompanionInitialized(paths, DEFAULT_HANDBOOK_TEMPLATE, { lightMode });
+        recordHandbookCacheFromDisk(paths);
       }
     });
 
@@ -905,12 +918,16 @@ export function createBranchMemoryExtension(
       const paths = getBranchMemoryPaths(sessionFile);
       const initialized = isCompanionInitialized(paths.companionDir);
       const writable = isSessionWritable(sessionFile);
+      // M10.15 U3-A P1-1: a pre-seeded HANDBOOK.md on disk (e.g. inherited Scheduling Policy)
+      // mounts on Turn 1 even when the companion repo has no `.git/HEAD` yet.
+      const preSeededHandbook = !initialized && existsSync(paths.handbookPath);
       // Read-only mount: never trigger syncExternalEdit (which writes git) in secondary mode.
       if (initialized && writable) {
         await syncHandbookExternalEditSafely(paths, ctx.sessionManager.getLeafId());
       }
 
-      const cachedHandbook = initialized ? handbookCache.readCached(paths) : undefined;
+      const cachedHandbook =
+        initialized || preSeededHandbook ? handbookCache.readCached(paths) : undefined;
       const handbookText = cachedHandbook?.text;
       const handbookTimestamp = cachedHandbook?.mtimeMs ?? 0;
 

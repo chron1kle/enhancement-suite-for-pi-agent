@@ -147,7 +147,7 @@ export const zhMessages = {
       "【快捷键对照】",
       "  /axioms 本身无独立快捷键；控制面快捷键参考：",
       "  - ctrl+alt+o：切换主输入框与下方 Sessions Tree 焦点",
-      "  - ctrl+alt+m：打开全局多会话模型调音台（内含 Alt+T 思考档位 / Alt+P Pin / Alt+R 强切）",
+      "  - Shift+Alt+M：打开全局多会话模型调音台（内含 Alt+T 思考档位 / Alt+P Pin / Alt+R 强切）",
       "  - alt+shift+q：暂存当前草稿并拼接到下次交互（撤销用 /hold pop）",
       "",
       "【常用示例】",

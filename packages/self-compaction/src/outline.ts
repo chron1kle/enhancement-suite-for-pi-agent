@@ -24,6 +24,9 @@ export const DEFAULT_WORKING_MEMORY_OPTIONS: Required<WorkingMemoryOptions> = {
   archivableContextTokensThreshold: 180_000,
 };
 
+/** High-water context threshold (tokens) for the medium-history accumulation HUD note. */
+export const WORKING_MEMORY_HIGH_WATER_TOKENS = 180_000;
+
 /** Synthetic user-message prefix that marks a t1 settlement housekeeping turn. */
 export const HOUSEKEEPING_CONTEXT_GUIDANCE_PREFIX = "[Housekeeping Context Guidance";
 
@@ -310,7 +313,15 @@ export function formatWorkingMemoryLine(
     (snapshot.contextWindow === undefined && snapshot.estimatedTokens >= cfg.overflowWarningTokens);
 
   const line = `${base}${archivablePart}`;
-  return nearLimit ? `${line} | ${getMessages().workingMemoryWarning}` : line;
+  const notes: string[] = [];
+  if (nearLimit) notes.push(getMessages().workingMemoryWarning);
+  if (
+    snapshot.estimatedTokens >= WORKING_MEMORY_HIGH_WATER_TOKENS &&
+    snapshot.heavyOutputCount === 0
+  ) {
+    notes.push(getMessages().workingMemoryHighWaterZeroHeavy);
+  }
+  return notes.length > 0 ? `${line} | ${notes.join(" | ")}` : line;
 }
 
 /** Build a temporary provider-safe UserMessage for `[Working Memory]` (never persisted to disk). */

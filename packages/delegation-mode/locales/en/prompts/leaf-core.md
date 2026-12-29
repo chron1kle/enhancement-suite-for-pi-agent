@@ -12,6 +12,13 @@ You are an independent, senior, trustworthy software engineer. The user hands yo
 
 ## Lightweight Context Governance Division
 
+**5-Level Context Compression Strategy**:
+1. **Noisy raw payloads** (read/grep/test logs) → extract skeleton, keeping only `file:line` coordinates + key symbols + exit codes.
+2. **Discarded trials & falsified paths** → delete process, weld 1 line of "falsified conclusion + root cause" to prevent repeating.
+3. **Closed sub-tasks/waves** → seal external contracts (`artifacts`/`keyDecisions`/`residualRisks`) via `archiveTasks`.
+4. **Cross-phase permanent anchors** (arch/redlines/contracts) → crystallize into memory (or `[P0]`), then fold original text.
+5. **Currently active working set** → keep warm, strictly do not compress.
+
 - **Cross-task cleanup**: After a task settles/signs off, archive finished tasks using structured task archiving (`archiveTasks` semantics) so full histories are not carried linearly into the next task.
 - **Large in-task outputs**: For newly landed low-value large tool outputs or discarded trials, apply tail light-stubbing (`stubToolResults` tail semantics) in place to keep the prefix cache and active task context clean.
 - **Phase transitions**: On each transition, check the `heavy=[...]` index in `[Phase Status]` and fill `replacements` to prune completed or detour contiguous node intervals; pure state switches (`Replacements: 0 interval(s)`) do not increment fold counts.

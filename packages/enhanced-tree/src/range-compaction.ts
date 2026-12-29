@@ -2543,3 +2543,757 @@ export function formatCompactRangeReport(report: CompactRangeReport): string {
   }
   return lines.join("\n");
 }
+
+/**
+ * Global read-only SPI symbol exposed by `self-compaction` (weakly probed via `globalThis`).
+ * Zero cross-package imports; when absent or invalid, local `estimateTokens` fallback runs.
+ */
+export const SELF_COMPACTION_SPI_SYMBOL = Symbol.for("pi.selfCompaction.spi.v1");
+
+export const CONTEXT_BREAKDOWN_SEGMENT_KEYS = [
+  "system_tools",
+  "folded",
+  "selected_or_heavy",
+  "normal_history",
+  "active_tail",
+] as const;
+
+export type ContextBreakdownSegmentKey = (typeof CONTEXT_BREAKDOWN_SEGMENT_KEYS)[number];
+
+export const CONTEXT_BREAKDOWN_GLYPHS: Readonly<Record<ContextBreakdownSegmentKey, string>> = {
+  system_tools: "█",
+  folded: "▓",
+  selected_or_heavy: "▒",
+  normal_history: "░",
+  active_tail: "·",
+};
+
+const LOCAL_HEAVY_OUTPUT_MIN_CHARS = 24_000;
+const LOCAL_PROTECTED_TAIL_STEPS = 4;
+
+export interface ContextBreakdownSegment {
+  key: ContextBreakdownSegmentKey;
+  labelKey?: string;
+  label?: string;
+  tokens: number;
+  ratio: number;
+}
+
+export interface ContextBreakdownOptions {
+  contextWindow?: number;
+  selectedEntryIds?: readonly string[];
+  selectedRange?: { startId: string; endId: string };
+  locale?: "en" | "zh";
+  protectedTailSteps?: number;
+}
+
+export interface ContextBreakdownSnapshot {
+  version?: number;
+  totalTokens: number;
+  rawSegmentSum?: number;
+  contextWindow: number | null;
+  percent: number | null;
+  usedProviderUsage: boolean;
+  isEstimatedAfterFold?: boolean;
+  calibrationDeltaTokens?: number;
+  hasSelection: boolean;
+  protectedFromIndex?: number;
+  protectedFromEntryId?: string | null;
+  heavyOutputCount?: number;
+  heavyOutputTokens?: number;
+  selectedTokens?: number;
+  segments: ContextBreakdownSegment[];
+}
+
+export interface ResolvedContextBreakdown extends ContextBreakdownSnapshot {
+  source: "spi" | "local";
+}
+
+export interface RangeCompressionProjection {
+  source: "spi" | "local";
+  rangeTokens: number;
+  estimatedSummaryTokens: number;
+  savedTokens: number;
+  deltaPct: number;
+  savedPctOfRange: number;
+  limitedBenefit: boolean;
+  before: ResolvedContextBreakdown;
+  after: ResolvedContextBreakdown;
+}
+
+interface SelfCompactionSpiLike {
+  getContextBreakdownSnapshot?(options?: ContextBreakdownOptions): unknown;
+}
+
+function isValidBreakdownSnapshot(raw: unknown): raw is ContextBreakdownSnapshot {
+  if (!isRecord(raw)) return false;
+  if (typeof raw.totalTokens !== "number" || !Number.isFinite(raw.totalTokens) || raw.totalTokens < 0) {
+    return false;
+  }
+  if (!Array.isArray(raw.segments) || raw.segments.length === 0) return false;
+  const seen = new Set<string>();
+  for (const item of raw.segments) {
+    if (!isRecord(item)) return false;
+    if (typeof item.key !== "string") return false;
+    if (!(CONTEXT_BREAKDOWN_SEGMENT_KEYS as readonly string[]).includes(item.key)) continue;
+    if (typeof item.tokens !== "number" || !Number.isFinite(item.tokens) || item.tokens < 0) {
+      return false;
+    }
+    seen.add(item.key);
+  }
+  return CONTEXT_BREAKDOWN_SEGMENT_KEYS.every((key) => seen.has(key));
+}
+
+function normalizeSpiSnapshot(raw: ContextBreakdownSnapshot): ContextBreakdownSnapshot {
+  const byKey = new Map<ContextBreakdownSegmentKey, ContextBreakdownSegment>();
+  for (const seg of raw.segments) {
+    if ((CONTEXT_BREAKDOWN_SEGMENT_KEYS as readonly string[]).includes(seg.key)) {
+      byKey.set(seg.key, seg);
+    }
+  }
+  const segments: ContextBreakdownSegment[] = CONTEXT_BREAKDOWN_SEGMENT_KEYS.map((key) => {
+    const found = byKey.get(key);
+    const tokens = Math.max(0, Math.round(found?.tokens ?? 0));
+    return {
+      key,
+      labelKey: found?.labelKey ?? key,
+      label: typeof found?.label === "string" ? found.label : undefined,
+      tokens,
+      ratio: 0,
+    };
+  });
+  const totalFromSegments = segments.reduce((sum, seg) => sum + seg.tokens, 0);
+  const totalTokens = Math.max(totalFromSegments, Math.round(raw.totalTokens));
+  for (const seg of segments) {
+    seg.ratio = totalTokens > 0 ? seg.tokens / totalTokens : 0;
+  }
+  const contextWindow =
+    typeof raw.contextWindow === "number" && Number.isFinite(raw.contextWindow) && raw.contextWindow > 0
+      ? raw.contextWindow
+      : null;
+  const percent = contextWindow !== null ? (totalTokens / contextWindow) * 100 : null;
+  return {
+    version: typeof raw.version === "number" ? raw.version : 1,
+    totalTokens,
+    rawSegmentSum:
+      typeof raw.rawSegmentSum === "number" && Number.isFinite(raw.rawSegmentSum)
+        ? Math.max(0, Math.round(raw.rawSegmentSum))
+        : totalFromSegments,
+    contextWindow,
+    percent,
+    usedProviderUsage: raw.usedProviderUsage === true,
+    isEstimatedAfterFold: raw.isEstimatedAfterFold === true,
+    calibrationDeltaTokens:
+      typeof raw.calibrationDeltaTokens === "number" && Number.isFinite(raw.calibrationDeltaTokens)
+        ? Math.max(0, Math.round(raw.calibrationDeltaTokens))
+        : 0,
+    hasSelection: raw.hasSelection === true,
+    protectedFromIndex:
+      typeof raw.protectedFromIndex === "number" && Number.isFinite(raw.protectedFromIndex)
+        ? raw.protectedFromIndex
+        : undefined,
+    protectedFromEntryId:
+      typeof raw.protectedFromEntryId === "string" ? raw.protectedFromEntryId : null,
+    heavyOutputCount:
+      typeof raw.heavyOutputCount === "number" && Number.isFinite(raw.heavyOutputCount)
+        ? Math.max(0, Math.round(raw.heavyOutputCount))
+        : 0,
+    heavyOutputTokens:
+      typeof raw.heavyOutputTokens === "number" && Number.isFinite(raw.heavyOutputTokens)
+        ? Math.max(0, Math.round(raw.heavyOutputTokens))
+        : 0,
+    selectedTokens:
+      typeof raw.selectedTokens === "number" && Number.isFinite(raw.selectedTokens)
+        ? Math.max(0, Math.round(raw.selectedTokens))
+        : 0,
+    segments,
+  };
+}
+
+/**
+ * Weakly probe `globalThis[Symbol.for("pi.selfCompaction.spi.v1")].getContextBreakdownSnapshot?.()`.
+ * Returns `undefined` (never throws) when absent, malformed, or returning empty.
+ */
+export function readSelfCompactionBreakdownSnapshot(
+  options?: ContextBreakdownOptions,
+): ContextBreakdownSnapshot | undefined {
+  const registry = (globalThis as Record<symbol, unknown>)[SELF_COMPACTION_SPI_SYMBOL];
+  if (!registry || typeof registry !== "object") return undefined;
+  const fn = (registry as SelfCompactionSpiLike).getContextBreakdownSnapshot;
+  if (typeof fn !== "function") return undefined;
+  try {
+    const result = fn.call(registry, options);
+    if (!isValidBreakdownSnapshot(result)) return undefined;
+    return normalizeSpiSnapshot(result);
+  } catch {
+    return undefined;
+  }
+}
+
+function estimateLocalTextTokens(text: string): number {
+  if (!text) return 0;
+  return estimateTokens({ role: "user", content: text, timestamp: 0 });
+}
+
+function extractToolResultTextLocal(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  let out = "";
+  for (const block of content) {
+    const rec = asRecord(block);
+    if (rec && rec.type === "text" && typeof rec.text === "string") {
+      out += rec.text;
+    }
+  }
+  return out;
+}
+
+function hasBakedStubMarker(entry: SessionEntry): boolean {
+  if (entry.type !== "message") return false;
+  const msg = extractMessageRecord(entry.message);
+  if (msg.role !== "toolResult") return false;
+  const details = asRecord(msg.details);
+  return details !== undefined && "piStubbedToolResult" in details && details.piStubbedToolResult !== undefined;
+}
+
+function estimateCompactionSystemTokensLocal(entry: SessionEntry): number {
+  const raw = extractMessageRecord(entry).systemMessage;
+  if (typeof raw === "string") return estimateLocalTextTokens(raw);
+  if (raw && typeof raw === "object") {
+    return estimateTokens(raw as AgentMessage);
+  }
+  return 0;
+}
+
+interface LocalActiveFoldRange {
+  startId: string;
+  endId: string;
+  summary: string;
+}
+
+function resolveLocalActiveFoldRanges(entries: SessionEntry[]): LocalActiveFoldRange[] {
+  const batches: Array<{ batchId: string; ranges: LocalActiveFoldRange[] }> = [];
+  for (const entry of entries) {
+    if (entry.type !== "custom") continue;
+    if (entry.customType === SELF_CONTEXT_FOLD_CUSTOM_TYPE) {
+      const data = asRecord(entry.data);
+      if (!data || typeof data.batchId !== "string" || !Array.isArray(data.ranges)) continue;
+      const ranges: LocalActiveFoldRange[] = [];
+      for (const r of data.ranges) {
+        const rr = asRecord(r);
+        if (
+          rr &&
+          typeof rr.startId === "string" &&
+          typeof rr.endId === "string" &&
+          typeof rr.summary === "string"
+        ) {
+          ranges.push({ startId: rr.startId, endId: rr.endId, summary: rr.summary });
+        }
+      }
+      if (ranges.length > 0) {
+        batches.push({ batchId: data.batchId, ranges });
+      }
+    } else if (entry.customType === SELF_CONTEXT_UNFOLD_CUSTOM_TYPE) {
+      const data = asRecord(entry.data);
+      if (!data) continue;
+      if (Array.isArray(data.unfoldedBatchIds)) {
+        const drop = new Set(data.unfoldedBatchIds.filter((id): id is string => typeof id === "string"));
+        for (let i = batches.length - 1; i >= 0; i--) {
+          if (drop.has(batches[i]!.batchId)) batches.splice(i, 1);
+        }
+      } else if (data.target === "all") {
+        batches.length = 0;
+      } else if (data.target === "last" && batches.length > 0) {
+        batches.pop();
+      }
+    }
+  }
+  return batches.flatMap((b) => b.ranges);
+}
+
+/**
+ * Pure local 5-segment fallback using `@earendil-works/pi-coding-agent`'s `estimateTokens`.
+ * Guarantees standalone loading and tests remain 100% stable when the self-compaction SPI is absent.
+ */
+export function estimateContextBreakdownLocal(
+  activeBranchEntries: SessionEntry[],
+  options: ContextBreakdownOptions = {},
+): ContextBreakdownSnapshot {
+  const indexById = new Map<string, number>();
+  for (let i = 0; i < activeBranchEntries.length; i++) {
+    indexById.set(activeBranchEntries[i]!.id, i);
+  }
+
+  // Locate latest compaction boundary to exclude compacted-out entries from the active request body.
+  let latestCompactionIdx = -1;
+  let startIdx = 0;
+  let latestCompactionSystemTokens = 0;
+  for (let i = activeBranchEntries.length - 1; i >= 0; i--) {
+    const entry = activeBranchEntries[i]!;
+    if (entry.type === "compaction") {
+      latestCompactionIdx = i;
+      const firstKeptIdx =
+        entry.firstKeptEntryId === entry.id
+          ? i
+          : (indexById.get(entry.firstKeptEntryId ?? "") ?? i);
+      startIdx = Math.max(0, Math.min(i, firstKeptIdx));
+      latestCompactionSystemTokens = estimateCompactionSystemTokensLocal(entry);
+      break;
+    }
+  }
+
+  const activeSlice = activeBranchEntries.slice(startIdx);
+  const editsByTarget = new Map<string, ContextEditEntry>();
+  for (const entry of activeSlice) {
+    if (entry.type === "context_edit") {
+      editsByTarget.set(entry.targetId, entry);
+    }
+  }
+
+  interface LocalSlot {
+    entry: SessionEntry;
+    messages: AgentMessage[];
+    isSystem: boolean;
+    tokens: number;
+    isBakedStub: boolean;
+  }
+
+  const slots: LocalSlot[] = [];
+  const slotIndexById = new Map<string, number>();
+  for (const entry of activeSlice) {
+    if (entry.type === "custom" || entry.type === "context_edit" || entry.type === "label") continue;
+    const projected = applyContextEdit(entry, editsByTarget.get(entry.id));
+    if (projected.length === 0) continue;
+    const isSystem = entry.type === "message" && entry.message.role === "system";
+    const msgs = isSystem ? projected : projected.filter((m) => m.role !== "system");
+    if (msgs.length === 0) continue;
+    const tokens = msgs.reduce((sum, msg) => sum + estimateTokens(msg), 0);
+    slotIndexById.set(entry.id, slots.length);
+    slots.push({
+      entry,
+      messages: msgs,
+      isSystem,
+      tokens,
+      isBakedStub: hasBakedStubMarker(entry),
+    });
+  }
+
+  // Resolve selection set (explicit IDs and/or [startId..endId] range).
+  const selectedIds = new Set<string>();
+  if (Array.isArray(options.selectedEntryIds)) {
+    for (const id of options.selectedEntryIds) {
+      if (typeof id === "string" && id.length > 0) selectedIds.add(id);
+    }
+  }
+  if (options.selectedRange) {
+    const a = indexById.get(options.selectedRange.startId);
+    const b = indexById.get(options.selectedRange.endId);
+    if (a !== undefined && b !== undefined) {
+      const lo = Math.min(a, b);
+      const hi = Math.max(a, b);
+      for (let i = lo; i <= hi; i++) {
+        selectedIds.add(activeBranchEntries[i]!.id);
+      }
+    }
+  }
+  const hasSelection = selectedIds.size > 0;
+
+  // Compute protected tail boundary (K=4 turn/tool units + unclosed toolCall spans).
+  const tailSteps =
+    typeof options.protectedTailSteps === "number" &&
+    Number.isFinite(options.protectedTailSteps) &&
+    options.protectedTailSteps > 0
+      ? Math.floor(options.protectedTailSteps)
+      : LOCAL_PROTECTED_TAIL_STEPS;
+  let protectedFromIndex = slots.length;
+  let stepsSeen = 0;
+  const openToolCallIds = new Set<string>();
+  for (let i = slots.length - 1; i >= 0; i--) {
+    const slot = slots[i]!;
+    if (slot.isSystem) continue;
+    let isStepBoundary = false;
+    for (const msg of slot.messages) {
+      const rec = extractMessageRecord(msg);
+      if (msg.role === "toolResult" && typeof rec.toolCallId === "string") {
+        openToolCallIds.add(rec.toolCallId);
+      } else if (msg.role === "assistant") {
+        if (Array.isArray(rec.content)) {
+          for (const block of rec.content) {
+            const b = asRecord(block);
+            if (b && b.type === "toolCall" && typeof b.id === "string") {
+              openToolCallIds.delete(b.id);
+            }
+          }
+        }
+        isStepBoundary = true;
+      } else if (msg.role === "user" || msg.role === "custom") {
+        isStepBoundary = true;
+      }
+    }
+    protectedFromIndex = i;
+    if (isStepBoundary && openToolCallIds.size === 0) {
+      stepsSeen++;
+      if (stepsSeen >= tailSteps) break;
+    }
+  }
+
+  // Resolve active self-context-fold ranges overlapping the active slice.
+  const localFolds = resolveLocalActiveFoldRanges(activeBranchEntries);
+  const foldByStart = new Map<number, { endIndex: number; summaryTokens: number }>();
+  for (const r of localFolds) {
+    const si = slotIndexById.get(r.startId);
+    const ei = slotIndexById.get(r.endId);
+    if (si === undefined || ei === undefined) continue;
+    const lo = Math.min(si, ei);
+    const hi = Math.max(si, ei);
+    foldByStart.set(lo, {
+      endIndex: hi,
+      summaryTokens: estimateLocalTextTokens(r.summary),
+    });
+  }
+
+  let systemToolsTokens = latestCompactionSystemTokens;
+  let foldedTokens = 0;
+  let selectedOrHeavyTokens = 0;
+  let normalHistoryTokens = 0;
+  let activeTailTokens = 0;
+  let heavyOutputCount = 0;
+  let heavyOutputTokens = 0;
+  let selectedTokens = 0;
+
+  for (let i = 0; i < slots.length; i++) {
+    const activeFold = foldByStart.get(i);
+    if (activeFold) {
+      let foldSelected = false;
+      if (hasSelection) {
+        for (let k = i; k <= activeFold.endIndex; k++) {
+          if (selectedIds.has(slots[k]!.entry.id)) {
+            foldSelected = true;
+            break;
+          }
+        }
+      }
+      if (foldSelected) {
+        selectedOrHeavyTokens += activeFold.summaryTokens;
+        selectedTokens += activeFold.summaryTokens;
+      } else {
+        foldedTokens += activeFold.summaryTokens;
+      }
+      i = activeFold.endIndex;
+      continue;
+    }
+
+    const slot = slots[i]!;
+    if (slot.isSystem) {
+      const entryIdx = indexById.get(slot.entry.id) ?? -1;
+      if (latestCompactionIdx >= 0 && latestCompactionSystemTokens > 0 && entryIdx < latestCompactionIdx) {
+        continue;
+      }
+      systemToolsTokens += slot.tokens;
+      continue;
+    }
+
+    if (hasSelection && selectedIds.has(slot.entry.id)) {
+      selectedOrHeavyTokens += slot.tokens;
+      selectedTokens += slot.tokens;
+      continue;
+    }
+
+    if (i >= protectedFromIndex) {
+      activeTailTokens += slot.tokens;
+      continue;
+    }
+
+    if (
+      slot.entry.type === "branch_summary" ||
+      slot.entry.type === "compaction" ||
+      slot.isBakedStub
+    ) {
+      foldedTokens += slot.tokens;
+      continue;
+    }
+
+    if (!hasSelection && !slot.isBakedStub) {
+      let slotHeavyUsed = 0;
+      for (const msg of slot.messages) {
+        if (msg.role !== "toolResult") continue;
+        const payloadText = extractToolResultTextLocal(extractMessageRecord(msg).content);
+        if (payloadText.length > LOCAL_HEAVY_OUTPUT_MIN_CHARS) {
+          heavyOutputCount++;
+          const hTok = estimateLocalTextTokens(payloadText);
+          const bounded = Math.min(hTok, Math.max(0, slot.tokens - slotHeavyUsed));
+          slotHeavyUsed += bounded;
+          heavyOutputTokens += hTok;
+        }
+      }
+      if (slotHeavyUsed > 0) {
+        selectedOrHeavyTokens += slotHeavyUsed;
+        normalHistoryTokens += Math.max(0, slot.tokens - slotHeavyUsed);
+        continue;
+      }
+    }
+
+    normalHistoryTokens += slot.tokens;
+  }
+
+  const totalTokens =
+    systemToolsTokens +
+    foldedTokens +
+    selectedOrHeavyTokens +
+    normalHistoryTokens +
+    activeTailTokens;
+
+  const buckets: Record<ContextBreakdownSegmentKey, number> = {
+    system_tools: systemToolsTokens,
+    folded: foldedTokens,
+    selected_or_heavy: selectedOrHeavyTokens,
+    normal_history: normalHistoryTokens,
+    active_tail: activeTailTokens,
+  };
+
+  const segments: ContextBreakdownSegment[] = CONTEXT_BREAKDOWN_SEGMENT_KEYS.map((key) => ({
+    key,
+    labelKey: key,
+    tokens: buckets[key],
+    ratio: totalTokens > 0 ? buckets[key] / totalTokens : 0,
+  }));
+
+  const validWindow =
+    typeof options.contextWindow === "number" &&
+    Number.isFinite(options.contextWindow) &&
+    options.contextWindow > 0
+      ? options.contextWindow
+      : null;
+  const percent = validWindow !== null ? (totalTokens / validWindow) * 100 : null;
+
+  return {
+    version: 1,
+    totalTokens,
+    rawSegmentSum: totalTokens,
+    contextWindow: validWindow,
+    percent,
+    usedProviderUsage: false,
+    isEstimatedAfterFold: false,
+    calibrationDeltaTokens: 0,
+    hasSelection,
+    protectedFromIndex,
+    protectedFromEntryId: slots[protectedFromIndex]?.entry.id ?? null,
+    heavyOutputCount,
+    heavyOutputTokens,
+    selectedTokens,
+    segments,
+  };
+}
+
+/**
+ * Resolve the 5-segment context breakdown via the `self-compaction` read-only SPI when present,
+ * silently degrading to local `estimateTokens` estimation when absent or empty.
+ */
+export function resolveContextBreakdownSnapshot(
+  activeBranchEntries: SessionEntry[],
+  options: ContextBreakdownOptions = {},
+): ResolvedContextBreakdown {
+  const fromSpi = readSelfCompactionBreakdownSnapshot(options);
+  if (fromSpi) {
+    return { ...fromSpi, source: "spi" };
+  }
+  return { ...estimateContextBreakdownLocal(activeBranchEntries, options), source: "local" };
+}
+
+/**
+ * Project estimated summary tokens for a selected range using:
+ * `E_summary = Math.min(R, Math.min(4000, Math.max(800, Math.round(R * 0.08))))`.
+ */
+export function estimateSummaryTokensForRange(rangeTokens: number): {
+  rangeTokens: number;
+  estimatedSummaryTokens: number;
+  savedTokens: number;
+  savedPctOfRange: number;
+  limitedBenefit: boolean;
+} {
+  const R = Math.max(0, Math.round(Number.isFinite(rangeTokens) ? rangeTokens : 0));
+  const estimatedSummaryTokens = Math.min(R, Math.min(4000, Math.max(800, Math.round(R * 0.08))));
+  const savedTokens = Math.max(0, R - estimatedSummaryTokens);
+  const savedPctOfRange = R > 0 ? (savedTokens / R) * 100 : 0;
+  const limitedBenefit = R <= 4000;
+  return {
+    rangeTokens: R,
+    estimatedSummaryTokens,
+    savedTokens,
+    savedPctOfRange,
+    limitedBenefit,
+  };
+}
+
+function rebuildResolvedSnapshot(
+  base: ResolvedContextBreakdown,
+  buckets: Record<ContextBreakdownSegmentKey, number>,
+  hasSelection: boolean,
+  selectedTokens: number,
+): ResolvedContextBreakdown {
+  const totalTokens = CONTEXT_BREAKDOWN_SEGMENT_KEYS.reduce(
+    (sum, key) => sum + Math.max(0, Math.round(buckets[key])),
+    0,
+  );
+  const segments: ContextBreakdownSegment[] = CONTEXT_BREAKDOWN_SEGMENT_KEYS.map((key) => {
+    const tokens = Math.max(0, Math.round(buckets[key]));
+    return {
+      key,
+      labelKey: key,
+      tokens,
+      ratio: totalTokens > 0 ? tokens / totalTokens : 0,
+    };
+  });
+  const percent = base.contextWindow !== null ? (totalTokens / base.contextWindow) * 100 : null;
+  return {
+    ...base,
+    totalTokens,
+    rawSegmentSum: Math.max(0, totalTokens - (base.calibrationDeltaTokens ?? 0)),
+    percent,
+    hasSelection,
+    selectedTokens,
+    segments,
+  };
+}
+
+function extractBucketMap(snapshot: ContextBreakdownSnapshot): Record<ContextBreakdownSegmentKey, number> {
+  const out: Record<ContextBreakdownSegmentKey, number> = {
+    system_tools: 0,
+    folded: 0,
+    selected_or_heavy: 0,
+    normal_history: 0,
+    active_tail: 0,
+  };
+  for (const seg of snapshot.segments) {
+    out[seg.key] = Math.max(0, Math.round(seg.tokens));
+  }
+  return out;
+}
+
+/**
+ * Build the Before -> After (`est.`) dual-bar projection for a valid snapped range.
+ * Uses `resolveSnappedRange()`'s `range.estimatedTokens` as `R`.
+ */
+export function buildRangeCompressionProjection(
+  activeBranchEntries: SessionEntry[],
+  range: SnappedRangeSuccess,
+  options: { contextWindow?: number; locale?: "en" | "zh" } = {},
+): RangeCompressionProjection {
+  const est = estimateSummaryTokensForRange(range.estimatedTokens);
+  let before = resolveContextBreakdownSnapshot(activeBranchEntries, {
+    contextWindow: options.contextWindow,
+    selectedEntryIds: Array.from(range.rangeEntryIds),
+    selectedRange: { startId: range.startEntryId, endId: range.endEntryId },
+    locale: options.locale,
+  });
+
+  // If a minimal SPI implementation ignored `selectedEntryIds`, isolate `R` into `selected_or_heavy`
+  // while preserving total watermark, usage flag, and system_tools calibration.
+  if (!before.hasSelection && est.rangeTokens > 0) {
+    const b = extractBucketMap(before);
+    let remaining = est.rangeTokens;
+    const pullFrom = (key: ContextBreakdownSegmentKey): void => {
+      const take = Math.min(b[key], remaining);
+      b[key] -= take;
+      remaining -= take;
+    };
+    const alreadySelectedOrHeavy = Math.min(b.selected_or_heavy, remaining);
+    b.selected_or_heavy -= alreadySelectedOrHeavy;
+    remaining -= alreadySelectedOrHeavy;
+    pullFrom("normal_history");
+    pullFrom("folded");
+    pullFrom("active_tail");
+    const isolated = alreadySelectedOrHeavy + (est.rangeTokens - remaining);
+    b.selected_or_heavy = isolated;
+    before = rebuildResolvedSnapshot(before, b, true, isolated);
+  }
+
+  const afterBuckets = extractBucketMap(before);
+  const beforeSelected = afterBuckets.selected_or_heavy;
+  const effectiveSummary = Math.min(beforeSelected, est.estimatedSummaryTokens);
+  afterBuckets.selected_or_heavy = 0;
+  afterBuckets.folded += effectiveSummary;
+  const after = rebuildResolvedSnapshot(before, afterBuckets, false, 0);
+
+  const deltaPct = before.totalTokens > 0 ? (est.savedTokens / before.totalTokens) * 100 : 0;
+
+  return {
+    source: before.source,
+    rangeTokens: est.rangeTokens,
+    estimatedSummaryTokens: est.estimatedSummaryTokens,
+    savedTokens: est.savedTokens,
+    deltaPct,
+    savedPctOfRange: est.savedPctOfRange,
+    limitedBenefit: est.limitedBenefit,
+    before,
+    after,
+  };
+}
+
+/** Resolve bar cell count (12~20 cells) from terminal width; returns 0 on narrow widths (< 40). */
+export function resolveBreakdownBarCells(availableWidth?: number): number {
+  if (availableWidth === undefined || !Number.isFinite(availableWidth)) return 20;
+  if (availableWidth < 40) return 0;
+  if (availableWidth < 56) return 12;
+  if (availableWidth < 80) return 16;
+  return 20;
+}
+
+/** Allocate integer cell widths summing exactly to `barCells` using the largest-remainder method. */
+export function allocateBreakdownBarCells(
+  segments: readonly ContextBreakdownSegment[],
+  barCells: number,
+): number[] {
+  const width = Math.max(0, Math.floor(barCells));
+  if (width === 0 || segments.length === 0) return segments.map(() => 0);
+
+  const total = segments.reduce((sum, seg) => sum + Math.max(0, seg.tokens), 0);
+  if (total <= 0) return segments.map(() => 0);
+
+  const exact = segments.map((seg) => (Math.max(0, seg.tokens) / total) * width);
+  const floors = exact.map((v) => Math.floor(v));
+  const remainders = exact.map((v, idx) => ({
+    idx,
+    rem: v - floors[idx]!,
+    tokens: Math.max(0, segments[idx]!.tokens),
+  }));
+  let assigned = floors.reduce((sum, v) => sum + v, 0);
+
+  const nonZero = remainders.filter((r) => r.tokens > 0);
+  if (width >= nonZero.length) {
+    for (const item of nonZero) {
+      if (floors[item.idx] === 0) {
+        floors[item.idx] = 1;
+        assigned++;
+      }
+    }
+    while (assigned > width) {
+      let largestIdx = -1;
+      let largestVal = 1;
+      for (let i = 0; i < floors.length; i++) {
+        if (floors[i]! > largestVal) {
+          largestVal = floors[i]!;
+          largestIdx = i;
+        }
+      }
+      if (largestIdx < 0) break;
+      floors[largestIdx] = floors[largestIdx]! - 1;
+      assigned--;
+    }
+  }
+
+  if (assigned < width) {
+    const order = remainders
+      .slice()
+      .sort((a, b) => b.rem - a.rem || b.tokens - a.tokens || a.idx - b.idx);
+    let cursor = 0;
+    while (assigned < width && order.length > 0) {
+      const target = order[cursor % order.length]!;
+      floors[target.idx] = floors[target.idx]! + 1;
+      assigned++;
+      cursor++;
+    }
+  }
+
+  return floors;
+}

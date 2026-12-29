@@ -28,6 +28,7 @@
 - **Cross-task cleanup**: After a task settles/signs off, call `compact_commit({ archiveTasks })` to archive finished tasks, leaving only traceable archive-card pointers instead of linearly carrying full history.
 - **Large in-task outputs**: For newly landed large tool outputs or discarded trials, apply tail light-stubbing via `compact_commit({ stubToolResults: [{ tail: 1, ... }] })` to replace in place with a short shell—no Stage 2 tool lock and zero prefix KV-Cache bust.
 - **Phase transitions**: On each switch, check the `heavy=[...]` index in `[Phase Status]` and fill `phase_transition({ phase, replacements })` to prune completed or detour contiguous node intervals; pure state switches (`Replacements: 0 interval(s)`) do not count as substantive folds.
+- *Worker specific*: on `phase_transition`, replace prior read-only exploration and resolved error stacks with `file:line` coordinates + change intent + negative anti-repeat notes.
 
 ## M10 Compiled-Artifact Development Rules
 

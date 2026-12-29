@@ -59,7 +59,7 @@ test("bundle/ single-directory static assets and hygiene", () => {
 
   const rootPkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
   const bundlePkg = JSON.parse(readFileSync(join(BUNDLE_DIR, "package.json"), "utf8"));
-  assert.equal(bundlePkg.version, "0.10.2", "bundle/package.json version must be 0.10.2");
+  assert.equal(bundlePkg.version, "0.10.3", "bundle/package.json version must be 0.10.3");
   assert.equal(bundlePkg.version, rootPkg.version, "bundle version must match root package.json");
   assert.ok(
     bundlePkg.piSuiteLocale === "en" || bundlePkg.piSuiteLocale === "zh",

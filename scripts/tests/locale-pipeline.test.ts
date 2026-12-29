@@ -82,7 +82,7 @@ test("promote.mjs refuses mixed-locale dist-dev metadata before promoting either
   }
 });
 
-test("build-bundle.mjs: mixed dist locales fail-closed, uniform locale emits 0.10.2 manifest + localized daemon assets", () => {
+test("build-bundle.mjs: mixed dist locales fail-closed, uniform locale emits 0.10.3 manifest + localized daemon assets", () => {
   const BUNDLE_ORDER = [
     "intersession-bridge",
     "delegation-mode",
@@ -97,7 +97,7 @@ test("build-bundle.mjs: mixed dist locales fail-closed, uniform locale emits 0.1
     copyFileSync(join(ROOT, "scripts", "lib.mjs"), join(tmp, "scripts", "lib.mjs"));
     writeFileSync(
       join(tmp, "package.json"),
-      JSON.stringify({ ...readJson(join(ROOT, "package.json")), version: "0.10.2" }, null, 2) + "\n",
+      JSON.stringify({ ...readJson(join(ROOT, "package.json")), version: "0.10.3" }, null, 2) + "\n",
     );
     writeFileSync(join(tmp, "LICENSE"), "MIT\n");
     for (const locale of ["en", "zh"]) {
@@ -149,7 +149,7 @@ test("build-bundle.mjs: mixed dist locales fail-closed, uniform locale emits 0.1
       });
       assert.equal(ok.status, 0, ok.stderr);
       const manifest = readJson(join(tmp, "bundle", "package.json"));
-      assert.equal(manifest.version, "0.10.2");
+      assert.equal(manifest.version, "0.10.3");
       assert.equal(manifest.piSuiteLocale, locale);
       assert.match(manifest.description, /^An extensions package for Pi Agent/);
       for (const pkg of BUNDLE_ORDER) {

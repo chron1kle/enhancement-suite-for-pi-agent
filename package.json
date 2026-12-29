@@ -1,6 +1,6 @@
 {
   "name": "pi-agent-suite",
-  "version": "0.10.2",
+  "version": "0.10.3",
   "private": true,
   "type": "module",
   "description": "An extensions package for Pi Agent, enhancing its multi-agents coordination capability, including delegation, branch-scoped memory, self-compaction, segmented compaction tree, and daemon resilience.",

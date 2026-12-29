@@ -210,7 +210,7 @@ test("policy.config.json is single source of truth and legacy worker-tool-policy
   assert.equal(orchestrator.controlPlane, true);
   assert.equal(orchestrator.suppressPendingIdleNotice, true);
   assert.deepEqual(orchestrator.allowedParents, ["proxy", "orchestrator"]);
-  assert.deepEqual(orchestrator.allowedChildProfiles, ["orchestrator", "worker", "read-only"]);
+  assert.deepEqual(orchestrator.allowedChildProfiles, ["orchestrator", "worker", "read-only", "asking"]);
   assert.equal(orchestrator.observationScope, "subtree");
   assert.equal(orchestrator.promptFile, "orchestrator.md");
   assert.ok(orchestrator.tools.includes("delegate_task"));

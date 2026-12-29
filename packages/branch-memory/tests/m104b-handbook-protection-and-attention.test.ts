@@ -46,24 +46,29 @@ const LEGACY_4_SECTION_EMPTY = [
 ].join("\n");
 
 describe("M10.4b Req 2: Amended by user 5th protected section, legacy compat & fenced heading parser", () => {
-  it("promotes Amended by user to canonical 5th section and keeps empty-state detection clean for 4- and 5-section templates", () => {
-    assert.deepEqual([...HANDBOOK_SECTIONS], [
+  it("keeps the 5 original canonical sections in stable 0..4 order ahead of the M10.15 6th section", () => {
+    assert.deepEqual([...HANDBOOK_SECTIONS].slice(0, 5), [
       "Tacit Conventions",
-      "Active Decisions & Scheduling Overrides",
+      "Active Decisions",
       "Exploration Trail",
       "Open / Suspended Questions",
       "Amended by user",
     ]);
+    assert.equal(HANDBOOK_SECTIONS.length, 6);
+    assert.equal(HANDBOOK_SECTIONS[5], "Scheduling Policy");
     assert.equal(USER_AMENDED_SECTION, "Amended by user");
     assert.match(DEFAULT_HANDBOOK_TEMPLATE, /^## Amended by user$/m);
+    assert.match(DEFAULT_HANDBOOK_TEMPLATE, /^## Scheduling Policy$/m);
     assert.equal(hasSubstantiveHandbookContent(DEFAULT_HANDBOOK_TEMPLATE), false);
     assert.equal(hasSubstantiveHandbookContent(LEGACY_4_SECTION_EMPTY), false);
     assert.equal(
       hasSubstantiveHandbookContent(`${DEFAULT_HANDBOOK_TEMPLATE}<!-- empty note -->\n(none)\n`),
       false,
     );
-    assert.match(EMPTY_BRANCH_HANDBOOK_NOTICE, /all 5 sections/i);
+    assert.match(EMPTY_BRANCH_HANDBOOK_NOTICE, /all 6 sections/i);
     assert.match(EMPTY_BRANCH_HANDBOOK_NOTICE, /Amended by user/);
+    assert.match(EMPTY_BRANCH_HANDBOOK_NOTICE, /Scheduling Policy/);
+    assert.match(EMPTY_BRANCH_HANDBOOK_NOTICE, /modify this section with caution/i);
   });
 
   it("ignores ## headings inside backtick and tilde fenced code blocks in parseHandbookMarkdown", () => {
@@ -108,7 +113,7 @@ describe("M10.4b Req 2: Amended by user 5th protected section, legacy compat & f
     assert.ok(parsed.sections.get("Exploration Trail")!.includes("- After tilde fence"));
     // Info string with backtick did NOT open a fence, so the next ## heading still split properly.
     assert.deepEqual(
-      parsed.sections.get("Active Decisions & Scheduling Overrides")!.filter(Boolean),
+      parsed.sections.get("Active Decisions")!.filter(Boolean),
       ["- Not inside a backtick fence because info string contains a backtick"],
     );
     assert.deepEqual(
@@ -135,7 +140,7 @@ describe("M10.4b Req 2: Amended by user 5th protected section, legacy compat & f
     assert.deepEqual(meta.expiredUntilDates, []);
   });
 
-  it("reads, projects, and losslessly upgrades legacy 4-section HANDBOOK.md files", async () => {
+  it("reads, projects, and losslessly upgrades legacy 4-/5-section HANDBOOK.md files", async () => {
     const tmp = makeTempDir("pi-m104b-legacy4-");
     try {
       const sessionDir = join(tmp, "sessions");
@@ -175,12 +180,14 @@ describe("M10.4b Req 2: Amended by user 5th protected section, legacy compat & f
       assert.notEqual(readRes.isError, true);
       assert.match(readRes.content[0].text, /Legacy convention preserved/);
       assert.doesNotMatch(readRes.content[0].text, /## Amended by user/);
+      assert.doesNotMatch(readRes.content[0].text, /## Scheduling Policy/);
 
       const projected = projectHandbookForContext(legacyWithContent, { todayLocal: "2026-12-26" });
       assert.doesNotMatch(projected.text, /## Amended by user/);
+      assert.doesNotMatch(projected.text, /## Scheduling Policy/);
       assert.equal(projected.metadata.hasUserAmended, false);
 
-      // Normal append to non-protected section succeeds losslessly and appends canonical empty 5th section.
+      // Normal append to non-protected section succeeds losslessly and appends canonical empty 5th/6th sections.
       const appendRes = await harness.callTool("handbook_update", {
         action: "append_item",
         section: "Tacit Conventions",
@@ -194,6 +201,7 @@ describe("M10.4b Req 2: Amended by user 5th protected section, legacy compat & f
       assert.match(upgraded, /Legacy question preserved/);
       assert.match(upgraded, /New convention after upgrade/);
       assert.match(upgraded, /## Amended by user/);
+      assert.match(upgraded, /## Scheduling Policy/);
     } finally {
       cleanTempDir(tmp);
     }
@@ -218,14 +226,14 @@ describe("M10.4b Req 2: Amended by user 5th protected section, legacy compat & f
               {},
               resolve,
             );
-            // Jump to the end of the 5-section template (under ## Amended by user) and type a user rule.
-            for (let i = 0; i < 12; i++) comp.handleInput("\x1b[B");
-            comp.handleInput("\r- User shared rule via /handbook");
+            // Jump to the end of the 6-section template (under ## Amended by user) and type a user rule.
+            for (let i = 0; i < 11; i++) comp.handleInput("\x1b[B");
+            comp.handleInput("- User shared rule via /handbook");
             comp.handleInput("\x13"); // Ctrl+S
           }),
       });
 
-      // Verify schema includes 5th section and allowUserAmended boolean.
+      // Verify schema includes 6th section, legacy alias, and allowUserAmended boolean.
       const tool = harness.tools.get("handbook_update")!;
       const props = (tool.parameters as {
         properties: {
@@ -234,6 +242,8 @@ describe("M10.4b Req 2: Amended by user 5th protected section, legacy compat & f
         };
       }).properties;
       assert.ok(props.section.anyOf.some((v) => v.const === "Amended by user"));
+      assert.ok(props.section.anyOf.some((v) => v.const === "Scheduling Policy"));
+      assert.ok(props.section.anyOf.some((v) => v.const === "Active Decisions & Scheduling Overrides"));
       assert.equal(props.allowUserAmended?.type, "boolean");
       assert.match(props.allowUserAmended?.description ?? "", /explicit user approval/i);
 
@@ -363,7 +373,10 @@ describe("M10.4b Req 2: Amended by user 5th protected section, legacy compat & f
       // 7. Reject sneaky set_full injecting Amended by user content on a fresh empty template.
       const sm2 = SessionManager.create(tmp, sessionDir);
       const harness2 = createBranchMemoryHarness({ sessionManager: sm2, resetBridge: false });
-      const sneaky = `${DEFAULT_HANDBOOK_TEMPLATE.trimEnd()}\n\n- Sneaky agent rule\n`;
+      const sneaky = DEFAULT_HANDBOOK_TEMPLATE.replace(
+        "## Scheduling Policy",
+        "- Sneaky agent rule\n\n## Scheduling Policy",
+      );
       const sneakyRes = await harness2.callTool("handbook_update", {
         action: "set_full",
         content: sneaky,
@@ -375,8 +388,11 @@ describe("M10.4b Req 2: Amended by user 5th protected section, legacy compat & f
     }
   });
 
-  it("updates BRANCH_HANDBOOK_PROTOCOL with 5-section protection, hot/cold tiers, tags and patrol rules", () => {
-    assert.match(BRANCH_HANDBOOK_PROTOCOL, /Five-section capture guide/);
+  it("updates BRANCH_HANDBOOK_PROTOCOL with 6-section protection, hot/cold tiers, tags and patrol rules", () => {
+    assert.match(BRANCH_HANDBOOK_PROTOCOL, /Six-section capture guide/);
+    assert.match(BRANCH_HANDBOOK_PROTOCOL, /Scheduling Policy/);
+    assert.match(BRANCH_HANDBOOK_PROTOCOL, /Modify this section with caution/);
+    assert.match(BRANCH_HANDBOOK_PROTOCOL, /Active Decisions/);
     assert.match(BRANCH_HANDBOOK_PROTOCOL, /Amended by user/);
     assert.match(BRANCH_HANDBOOK_PROTOCOL, /allowUserAmended: true/);
     assert.match(BRANCH_HANDBOOK_PROTOCOL, /user-authorized/);

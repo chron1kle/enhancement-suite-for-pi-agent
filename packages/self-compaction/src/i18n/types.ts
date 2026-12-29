@@ -16,6 +16,11 @@ export interface SelfCompactionMessages {
   outlineHousekeepingItem: string;
   outlineRegularItem: string;
   workingMemoryWarning: string;
+  workingMemoryHighWaterZeroHeavy: string;
+  phaseStatusHighWaterZeroHeavy: string;
+  phaseBacklogPureHighHint: (ctxK: number) => string;
+  summarySoftStructure: string;
+  archiveTasksSoftStructure: string;
   receiptHousekeepingFastPath: string;
   receiptHousekeepingArmed: string;
   receiptRegularContinue: (goal: string | undefined) => string;
@@ -28,5 +33,16 @@ export interface SelfCompactionMessages {
   statusInPlaceStubs: (count: number) => string;
   statusFoldedRanges: string;
   statusEstimatedTotalSaved: (saved: number, before: number, after: number) => string;
+  breakdownHeader: string;
+  breakdownSourceUsage: string;
+  breakdownSourceEst: string;
+  breakdownCalibratedNote: (deltaTokens: number) => string;
+  breakdownSegmentSystemTools: string;
+  breakdownSegmentFolded: string;
+  breakdownSegmentSelectedOrHeavy: string;
+  breakdownSegmentSelected: string;
+  breakdownSegmentNormalHistory: string;
+  breakdownSegmentActiveTail: string;
+  unfoldConfirmed: (count: number, batchIds: string[]) => string;
   helpText: string;
 }

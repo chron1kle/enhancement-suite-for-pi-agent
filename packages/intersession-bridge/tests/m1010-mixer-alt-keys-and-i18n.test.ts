@@ -144,6 +144,48 @@ test("M10.10 1A: plain t/p/r stay in type-to-filter and legacy Ctrl+T/P/R do not
   h.overlay.dispose();
 });
 
+test("M10.11 U1-A: xterm modifyOtherKeys Alt+T/P/R sequences trigger actions and Ctrl+Alt combos do not", async () => {
+  const calls: ModelMixerApplyRequest[] = [];
+  const h = makeOverlay(async (req) => {
+    calls.push(req);
+    return { ok: true, message: "ok" };
+  });
+
+  // xterm modifyOtherKeys Alt+T (116 = 't', modBits 3 = 1 + Alt(2))
+  h.overlay.handleInput("\x1b[27;3;116~");
+  assert.ok(h.text().includes("Thinking: off"));
+  // Uppercase codepoint variant (84 = 'T')
+  h.overlay.handleInput("\x1b[27;3;84~");
+  assert.ok(h.text().includes("Thinking: Auto"));
+
+  // xterm modifyOtherKeys Alt+P (112 = 'p', modBits 3)
+  h.overlay.handleInput("\x1b[27;3;112~");
+  assert.ok(h.text().includes("Pin: ON"));
+  h.overlay.handleInput("\x1b[27;3;80~");
+  assert.ok(h.text().includes("Pin: OFF"));
+
+  // xterm modifyOtherKeys Alt+R (114 = 'r', modBits 3) triggers force-recovery
+  h.overlay.handleInput("\x1b[27;3;114~");
+  await new Promise((r) => setTimeout(r, 10));
+  h.overlay.handleInput("\x1b[27;3;82~");
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(calls.length, 2);
+  assert.ok(calls.every((c) => c.forceRecover === true));
+
+  // Ctrl+Alt (modBits 4 / 6) and Shift+Alt (modBits 5) must never trigger.
+  for (const seq of [
+    "\x1b[27;4;116~", "\x1b[27;4;112~", "\x1b[27;4;114~",
+    "\x1b[27;6;116~", "\x1b[27;5;116~",
+  ]) {
+    h.overlay.handleInput(seq);
+  }
+  await new Promise((r) => setTimeout(r, 10));
+  assert.ok(h.text().includes("Thinking: Auto"));
+  assert.ok(h.text().includes("Pin: OFF"));
+  assert.equal(calls.length, 2);
+  h.overlay.dispose();
+});
+
 test("M10.10 Track 2: en/zh i18n dictionaries preserve protocol invariants and bilingual regexes", () => {
   const en = getMessages("en");
   const zh = getMessages("zh");
@@ -151,8 +193,8 @@ test("M10.10 Track 2: en/zh i18n dictionaries preserve protocol invariants and b
   // Help & commands differ by locale and contain Alt+T/P/R
   assert.ok(en.help.delegationShortcuts.includes("Alt+T"));
   assert.ok(zh.help.delegationShortcuts.includes("Alt+T"));
-  assert.ok(en.help.delegationShortcuts.includes("Ctrl+Alt+M"));
-  assert.ok(zh.help.delegationShortcuts.includes("Ctrl+Alt+M"));
+  assert.ok(en.help.delegationShortcuts.includes("Shift+Alt+M"));
+  assert.ok(zh.help.delegationShortcuts.includes("Shift+Alt+M"));
   assert.notEqual(en.commands.freezeDescription, zh.commands.freezeDescription);
   assert.notEqual(en.commands.holdDescription, zh.commands.holdDescription);
 

@@ -187,6 +187,9 @@ export interface DelegationLiveWidgetHandle extends Component, Focusable {
   setSelectedSession(sessionName?: string): void;
   /** Move the selected cursor by exactly one row without switching viewport or focus. */
   moveCursor(delta: -1 | 1): void;
+  /** Toggle collapsing/hiding all offline sessions (preserving online descendants). */
+  toggleHideOfflineSessions(): void;
+  isHidingOfflineSessions(): boolean;
   /** Scroll the tree viewport by one row without moving the cursor or changing focus. */
   scrollViewport(delta: -1 | 1): boolean;
   /** Backwards-compatible aliases. */
@@ -220,6 +223,8 @@ export interface BuildVisibleTreeRowsOptions {
   frozenWaiters?: ReadonlySet<string>;
   /** Node names waiting for a stagger slot (rendered as `waiting_unfreeze`). */
   staggeringWaiters?: ReadonlySet<string>;
+  /** Collapse/hide all offline sessions while preserving online descendants. */
+  hideOfflineSessions?: boolean;
 }
 
 export interface DirectSteerEligibility {
@@ -267,11 +272,14 @@ export function shouldFocusTreeOnArrowDown(input: ArrowDownFocusCheckInput): boo
  */
 const CSI_U_CTRL_ALT_O = /^\u001b\[(?:79|111)(?::\d*)?(?::\d+)?;(\d+)(?::\d+)?u$/;
 const MODIFY_OTHER_KEYS_CTRL_ALT_O = /^\u001b\[27;(\d+);(?:79|111)~$/;
-const CSI_U_CTRL_ALT_M = /^\u001b\[(?:77|109)(?::\d*)?(?::\d+)?;(\d+)(?::\d+)?u$/;
-const MODIFY_OTHER_KEYS_CTRL_ALT_M = /^\u001b\[27;(\d+);(?:77|109)~$/;
+const CSI_U_SHIFT_ALT_M = /^\u001b\[(?:77|109)(?::\d*)?(?::\d+)?;(\d+)(?::\d+)?u$/;
+const MODIFY_OTHER_KEYS_SHIFT_ALT_M = /^\u001b\[27;(\d+);(?:77|109)~$/;
+const CSI_U_ALT_H = /^\u001b\[(?:72|104)(?::\d*)?(?::\d+)?;(\d+)(?::\d+)?u$/;
+const MODIFY_OTHER_KEYS_ALT_H = /^\u001b\[27;(\d+);(?:72|104)~$/;
 const CSI_U_ALT_SHIFT_Q = /^\u001b\[(?:81|113)(?::\d*)?(?::\d+)?;(\d+)(?::\d+)?u$/;
 const MODIFY_OTHER_KEYS_ALT_SHIFT_Q = /^\u001b\[27;(\d+);(?:81|113)~$/;
 const LOCK_MASK = 64 | 128;
+const ALT_MODIFIERS = 2;
 const ALT_SHIFT_MODIFIERS = 1 | 2;
 const CTRL_ALT_MODIFIERS = 2 | 4;
 const CTRL_MODIFIERS = 4;
@@ -293,18 +301,35 @@ export function matchesSessionTreeToggleKey(data: string, shortcutKey?: string):
 }
 
 /**
- * Ctrl+Alt+M variants across terminals (including Windows ConPTY / VS Code Terminal):
- * - Host `matchesKey(data, "ctrl+alt+m")`
- * - legacy ESC + Ctrl+M (`\x1b\r`)
- * - Kitty CSI-u / xterm modifyOtherKeys for `m` (109) / `M` (77) with Ctrl+Alt (modValue 7).
+ * Shift+Alt+M variants across terminals (M10.15 U1-C):
+ * - Host `matchesKey(data, "shift+alt+m")` / `matchesKey(data, "alt+shift+m")`
+ * - legacy ESC + uppercase M (`\x1bM`)
+ * - Kitty CSI-u / xterm modifyOtherKeys for `m` (109) / `M` (77) with Shift+Alt
+ *   (modValue 1 + shift(1) + alt(2) = 4, optionally OR'd with lock bits).
+ * Strictly rejects plain `m`/`M`, `ctrl+m`, `alt+m` and `ctrl+alt+m`.
  */
 export function matchesModelMixerKey(data: string): boolean {
-  if (matchesKey(data, "ctrl+alt+m")) return true;
-  if (data === "\u001b\r") return true;
-  const csiU = data.match(CSI_U_CTRL_ALT_M);
-  if (csiU) return hasModifierValue(Number(csiU[1]), CTRL_ALT_MODIFIERS);
-  const otherKeys = data.match(MODIFY_OTHER_KEYS_CTRL_ALT_M);
-  if (otherKeys) return hasModifierValue(Number(otherKeys[1]), CTRL_ALT_MODIFIERS);
+  if (matchesKey(data, "shift+alt+m") || matchesKey(data, "alt+shift+m")) return true;
+  if (data === "\u001bM") return true;
+  const csiU = data.match(CSI_U_SHIFT_ALT_M);
+  if (csiU) return hasModifierValue(Number(csiU[1]), ALT_SHIFT_MODIFIERS);
+  const otherKeys = data.match(MODIFY_OTHER_KEYS_SHIFT_ALT_M);
+  if (otherKeys) return hasModifierValue(Number(otherKeys[1]), ALT_SHIFT_MODIFIERS);
+  return false;
+}
+
+/**
+ * Alt+H variants (M10.15 U1-C): toggles hiding/collapsing all offline sessions
+ * in the Agent Tree without colliding with Ctrl+Alt+O / Shift+Alt+M / Alt+Shift+Q
+ * or Alt+T/P/R/O/S/A.
+ */
+export function matchesHideOfflineToggleKey(data: string): boolean {
+  if (matchesKey(data, "alt+h")) return true;
+  if (data === "\u001bh" || data === "\u001bH") return true;
+  const csiU = data.match(CSI_U_ALT_H);
+  if (csiU) return hasModifierValue(Number(csiU[1]), ALT_MODIFIERS);
+  const otherKeys = data.match(MODIFY_OTHER_KEYS_ALT_H);
+  if (otherKeys) return hasModifierValue(Number(otherKeys[1]), ALT_MODIFIERS);
   return false;
 }
 
@@ -642,9 +667,36 @@ export function formatDualTimers(
   binding: WorkerBinding,
   live: WorkerLiveSnapshot,
   now = Date.now(),
+  align = false,
 ): string {
-  return `W:${formatCompactDuration(computeAccumulatedWorkMs(binding, live, now))} ` +
-    `Δ:${formatCompactDuration(computeSinceActivityMs(binding, live, now))}`;
+  const work = formatCompactDuration(computeAccumulatedWorkMs(binding, live, now));
+  const delta = formatCompactDuration(computeSinceActivityMs(binding, live, now));
+  if (!align) return `W:${work} Δ:${delta}`;
+  return `W:${work.padEnd(5)} Δ:${delta.padEnd(5)}`;
+}
+
+/** Mini context usage bar (`████░░`) for wide below-editor Agent Tree rows (`width >= 100`). */
+export function formatContextUsageBar(
+  usage?: WorkerBinding["contextUsage"],
+  cells = 6,
+): string | undefined {
+  if (
+    !usage ||
+    !Number.isFinite(usage.usedTokens) ||
+    usage.usedTokens < 0 ||
+    !usage.contextWindow ||
+    !Number.isFinite(usage.contextWindow) ||
+    usage.contextWindow <= 0
+  ) {
+    return undefined;
+  }
+  const safeCells = Math.max(5, Math.min(8, Math.floor(cells)));
+  const pct = Math.max(
+    0,
+    Math.min(100, usage.percent ?? Math.round((usage.usedTokens / usage.contextWindow) * 100)),
+  );
+  const filled = Math.max(0, Math.min(safeCells, Math.round((pct / 100) * safeCells)));
+  return `${"█".repeat(filled)}${"░".repeat(safeCells - filled)}`;
 }
 
 function shortModelLabel(binding: { model?: string; thinkingLevel?: string }): string {
@@ -768,11 +820,16 @@ export function buildVisibleTreeRows(
   entries: WorkerPanelEntry[],
   rootActor: string,
   options: BuildVisibleTreeRowsOptions = {},
-): { rows: VisibleTreeRow[] } {
+): { rows: VisibleTreeRow[]; hiddenOfflineCount: number } {
   const pinned = options.pinnedNames ?? new Set<string>();
-  const includedEntries = entries.filter(
-    (entry) => !isDiscardedWorkerBinding(entry.binding) || pinned.has(entry.binding.name),
-  );
+  const hideOffline = options.hideOfflineSessions === true;
+  const hiddenOfflineCount = hideOffline
+    ? entries.filter((entry) => entry.binding.status === "offline").length
+    : 0;
+  const includedEntries = entries.filter((entry) => {
+    if (hideOffline && entry.binding.status === "offline") return false;
+    return !isDiscardedWorkerBinding(entry.binding) || pinned.has(entry.binding.name);
+  });
   const rootRow: VisibleTreeRow = {
     isRoot: true,
     name: rootActor,
@@ -785,7 +842,7 @@ export function buildVisibleTreeRows(
     thinkingLevel: options.rootThinkingLevel,
   };
   const rows: VisibleTreeRow[] = [rootRow];
-  if (includedEntries.length === 0) return { rows };
+  if (includedEntries.length === 0) return { rows, hiddenOfflineCount };
 
   const byName = new Map(includedEntries.map((entry) => [entry.binding.name, entry]));
   const allByName = new Map(entries.map((entry) => [entry.binding.name, entry]));
@@ -878,12 +935,21 @@ export function buildVisibleTreeRows(
   };
 
   walk(childrenByParent.get(rootActor) ?? [], [], new Set([rootActor]));
-  return { rows };
+  return { rows, hiddenOfflineCount };
 }
 
-/** True when the root row + non-discarded children (including offline/suspended) should be visible. */
-export function hasExpandableSessions(data: DelegationPanelData, rows: VisibleTreeRow[]): boolean {
+/**
+ * True when the root row + non-discarded children (including offline/suspended) should be visible.
+ * M10.15 U3-A P0-3: an all-offline tree collapsed via `Alt+H` must stay expandable so the
+ * header keeps rendering `offline hidden (N)` + `Alt+H show` and the user can re-expand.
+ */
+export function hasExpandableSessions(
+  data: DelegationPanelData,
+  rows: VisibleTreeRow[],
+  hiddenOfflineCount = 0,
+): boolean {
   if (!data.summary.enabled || data.suppressed) return false;
+  if (hiddenOfflineCount > 0) return true;
   const visibleChild = rows.some(
     (row) => !row.isRoot && !isDiscardedWorkerBinding(row.entry?.binding),
   );
@@ -1073,6 +1139,7 @@ export function createDelegationLiveWidget(
   let cachedLines: string[] | undefined;
   let lastHeaderRowCount = 1;
   let lastRenderedLineCount = 0;
+  let hideOfflineSessions = false;
   let spinnerTimer: ReturnType<typeof setInterval> | undefined;
   let spinnerIntervalMs: number | undefined;
 
@@ -1087,15 +1154,16 @@ export function createDelegationLiveWidget(
     if (data.activeSessionTarget && data.activeSessionTarget !== data.rootActor) {
       pinnedNames.add(data.activeSessionTarget);
     }
-    const { rows } = buildVisibleTreeRows(data.workers, data.rootActor, {
+    const { rows, hiddenOfflineCount } = buildVisibleTreeRows(data.workers, data.rootActor, {
       rootBusy: data.rootBusy,
       rootModel: data.rootModel,
       rootThinkingLevel: data.rootThinkingLevel,
       pinnedNames,
       frozenWaiters: data.frozenWaiters,
       staggeringWaiters: data.staggeringWaiters,
+      hideOfflineSessions,
     });
-    const expandable = hasExpandableSessions(data, rows);
+    const expandable = hasExpandableSessions(data, rows, hiddenOfflineCount);
     const maxRows = Math.max(1, Math.min(20, data.maxVisibleRows ?? DEFAULT_MAX_VISIBLE_TREE_ROWS));
     if (!expandable || rows.length === 0) {
       selectedSessionName = undefined;
@@ -1116,7 +1184,7 @@ export function createDelegationLiveWidget(
       const maxScroll = Math.max(0, rows.length - maxRows);
       scrollOffset = Math.max(0, Math.min(scrollOffset, maxScroll));
     }
-    return { data, rows, maxRows, expandable };
+    return { data, rows, maxRows, expandable, hiddenOfflineCount };
   };
 
   const isCursorVisible = (index: number, maxRows: number): boolean =>
@@ -1159,6 +1227,7 @@ export function createDelegationLiveWidget(
       pinnedNames,
       frozenWaiters: data.frozenWaiters,
       staggeringWaiters: data.staggeringWaiters,
+      hideOfflineSessions,
     });
     const frozenIds = new Set([...(data.frozenWaiters ?? [])].map((name) => safeWaiterActor(name)));
     const hasBusy =
@@ -1310,10 +1379,24 @@ export function createDelegationLiveWidget(
       selectIndex((currentIndex < 0 ? 0 : currentIndex) + delta);
     },
     scrollViewport,
+    toggleHideOfflineSessions(): void {
+      hideOfflineSessions = !hideOfflineSessions;
+      const { rows } = getVisibleState();
+      if (rows.length > 0 && !rows.some((row) => row.name === selectedSessionName)) {
+        const fallback = Math.max(0, Math.min(lastSelectedIndex, rows.length - 1));
+        selectedSessionName = rows[fallback]!.name;
+        lastSelectedIndex = fallback;
+      }
+      invalidate();
+      tui.requestRender();
+    },
+    isHidingOfflineSessions(): boolean {
+      return hideOfflineSessions;
+    },
     render(width: number): string[] {
       if (cachedLines && cachedWidth === width) return cachedLines;
 
-      const { data, rows, maxRows, expandable } = getVisibleState();
+      const { data, rows, maxRows, expandable, hiddenOfflineCount } = getVisibleState();
       // Suppressed during child full-screen view: zero rows, no duplicate tree/identity bar.
       if (!data.summary.enabled || data.suppressed || !expandable) {
         lastHeaderRowCount = 1;
@@ -1349,17 +1432,38 @@ export function createDelegationLiveWidget(
         return cachedLines;
       }
 
+      const isWide = safeWidth >= 100;
       const visibleSlice = rows.slice(scrollOffset, scrollOffset + maxRows);
       const rangeLabel = `[${scrollOffset + 1}-${scrollOffset + visibleSlice.length}/${rows.length}]`;
-      const hint = focused
-        ? "↑/↓ select · Enter switch · ↑ at root to editor"
-        : "↓ focus · Ctrl+Alt+O toggle";
+      const treeMsgs = getMessages().tree;
+      const offlineToggleHint = hideOfflineSessions ? treeMsgs.showHint : treeMsgs.hideHint;
+      // M10.15 U3-A P0-3: while offline sessions are hidden (including the all-offline
+      // boundary), keep the `Alt+H show` affordance at the front of the header so it
+      // survives width truncation and the tree never looks locked.
+      const hint = hideOfflineSessions
+        ? focused
+          ? isWide
+            ? `${offlineToggleHint} · ↑/↓ Enter · Shift+Alt+M · Alt+Shift+Q`
+            : `${offlineToggleHint} · ↑/↓ select · Enter switch`
+          : isWide
+            ? `${offlineToggleHint} · Ctrl+Alt+O · Shift+Alt+M · Alt+Shift+Q`
+            : `${offlineToggleHint} · ↓ focus · Ctrl+Alt+O toggle`
+        : focused
+          ? isWide
+            ? `↑/↓ Enter · Shift+Alt+M · Alt+Shift+Q · ${offlineToggleHint}`
+            : `↑/↓ select · Enter switch · ${offlineToggleHint}`
+          : isWide
+            ? `Ctrl+Alt+O · Shift+Alt+M · Alt+Shift+Q · ${offlineToggleHint}`
+            : `↓ focus · Ctrl+Alt+O toggle · ${offlineToggleHint}`;
+      const hiddenLabel = hideOfflineSessions && hiddenOfflineCount > 0
+        ? ` · ${treeMsgs.offlineHidden(hiddenOfflineCount)}`
+        : "";
 
       const lines: string[] = [];
       const header =
         theme.fg("accent", focused ? "▾ " : "▸ ") +
         theme.bold(theme.fg("toolTitle", "Sessions ")) +
-        theme.fg("muted", `(${countsText}) `) +
+        theme.fg("muted", `(${countsText}${hiddenLabel}) `) +
         theme.fg("dim", `${rangeLabel} · ${hint}`);
       lines.push(truncateToWidth(header, safeWidth));
       const pauseBanner = formatPauseBanner(data.pauseState);
@@ -1373,9 +1477,8 @@ export function createDelegationLiveWidget(
       lastHeaderRowCount = 1 + (pauseBanner ? 1 : 0) + (stopBanner ? 1 : 0);
 
       const activeTarget = data.activeSessionTarget ?? data.rootActor;
-      for (let i = 0; i < visibleSlice.length; i += 1) {
+      const prepared = visibleSlice.map((row, i) => {
         const rowIdx = scrollOffset + i;
-        const row = visibleSlice[i]!;
         const isCursor = focused && rows[rowIdx]?.name === selectedSessionName;
         const isViewing = row.name === activeTarget;
 
@@ -1383,11 +1486,15 @@ export function createDelegationLiveWidget(
         const viewingDot = isViewing ? theme.fg("success", "● ") : "  ";
         const guide = row.treeGuide ? theme.fg("dim", row.treeGuide) : "";
         const icon = renderWorkerIcon(row.status, theme, options.getSpinnerFrame?.() ?? frameIdx);
+        const displayName =
+          isWide && !row.isRoot && row.status !== "offline" && visibleWidth(row.name) > 20
+            ? truncateToWidth(row.name, 20, "…")
+            : row.name;
         const nameText = isCursor
-          ? theme.bold(theme.fg("accent", row.name))
+          ? theme.bold(theme.fg("accent", displayName))
           : isViewing
-            ? theme.bold(theme.fg("success", row.name))
-            : theme.bold(theme.fg("toolTitle", row.name));
+            ? theme.bold(theme.fg("success", displayName))
+            : theme.bold(theme.fg("toolTitle", displayName));
         const badge = row.badgeLabel
           ? theme.fg(
               row.badgeLabel === "frozen" ||
@@ -1402,8 +1509,21 @@ export function createDelegationLiveWidget(
             )
           : styleStatusBadge(row.status, theme);
         const viewingTag = isViewing ? theme.fg("success", " [viewing]") : "";
-
         const corePrefix = `${cursor}${viewingDot}${guide}${icon} ${nameText} ${badge}${viewingTag}`;
+        return { row, corePrefix };
+      });
+      const wideCoreWidth = isWide
+        ? Math.min(
+            56,
+            prepared.reduce((max, item) => {
+              if (item.row.isRoot || !item.row.entry || item.row.status === "offline") return max;
+              return Math.max(max, visibleWidth(item.corePrefix));
+            }, 0),
+          )
+        : 0;
+
+      for (const { row, corePrefix: rawCorePrefix } of prepared) {
+        let corePrefix = rawCorePrefix;
         let fixedPart = "";
         let modelRendered = "";
         let previewRendered = "";
@@ -1429,9 +1549,23 @@ export function createDelegationLiveWidget(
           }
         } else if (row.entry) {
           const entry = row.entry;
-          const timers = formatDualTimers(entry.binding, entry.live, now);
+          if (isWide && wideCoreWidth > 0) {
+            const pad = Math.max(0, wideCoreWidth - visibleWidth(corePrefix));
+            if (pad > 0) corePrefix += " ".repeat(pad);
+          }
+          const timers = formatDualTimers(entry.binding, entry.live, now, isWide);
           const ctxStr = formatContextUsage(entry.binding.contextUsage);
-          fixedPart = ` ${theme.fg("dim", timers)}${ctxStr ? ` ${theme.fg("dim", ctxStr)}` : ""}`;
+          const ctxBar = isWide ? formatContextUsageBar(entry.binding.contextUsage, 6) : undefined;
+          const ctxPct = entry.binding.contextUsage?.percent;
+          const barColor =
+            ctxPct !== undefined && ctxPct >= 85
+              ? "error"
+              : ctxPct !== undefined && ctxPct >= 65
+                ? "warning"
+                : "muted";
+          fixedPart =
+            ` ${theme.fg("dim", timers)}` +
+            (ctxStr ? ` ${theme.fg("dim", ctxStr)}${ctxBar ? ` ${theme.fg(barColor, ctxBar)}` : ""}` : "");
           const modelRaw = shortModelLabel(entry.binding);
           const preview = formatCompactPreview(entry, theme);
           let budget = Math.max(0, safeWidth - visibleWidth(corePrefix) - visibleWidth(fixedPart));
@@ -1464,6 +1598,18 @@ export function createDelegationLiveWidget(
     },
     handleInput(data: string): void {
       const { rows, maxRows, expandable } = getVisibleState();
+      if (matchesHideOfflineToggleKey(data)) {
+        hideOfflineSessions = !hideOfflineSessions;
+        const next = getVisibleState();
+        if (next.rows.length > 0 && !next.rows.some((row) => row.name === selectedSessionName)) {
+          const fallback = Math.max(0, Math.min(lastSelectedIndex, next.rows.length - 1));
+          selectedSessionName = next.rows[fallback]!.name;
+          lastSelectedIndex = fallback;
+        }
+        invalidate();
+        tui.requestRender();
+        return;
+      }
       if (matchesSessionTreeToggleKey(data) || matchesKey(data, "escape")) {
         leaveTree();
         return;
@@ -1774,7 +1920,7 @@ export interface SessionFullscreenOptions {
   onReturnFocus: () => void;
   onDirectSteer: (workerName: string, instruction: string) => Promise<DirectSteerResult>;
   onAbort: (taskId: string) => Promise<void>;
-  /** Called on Ctrl+Alt+M to open the global Model Mixer without losing the editor draft. */
+  /** Called on Shift+Alt+M to open the global Model Mixer without losing the editor draft. */
   onOpenModelMixer?: () => void;
   loadHistory: (workerName: string) => Promise<WorkerHistoryEntry[]>;
   subscribe: (listener: () => void) => () => void;
@@ -2888,6 +3034,12 @@ export function createSessionFullscreenComponent(
       if (matchesModelMixerKey(data) && options.onOpenModelMixer) {
         drafts.set(activeTarget, editor.getText());
         options.onOpenModelMixer();
+        return;
+      }
+      if (matchesHideOfflineToggleKey(data)) {
+        treeWidget.toggleHideOfflineSessions();
+        invalidate();
+        tui.requestRender();
         return;
       }
       // Escape in the tree is a direct escape hatch back to rootActor (done());

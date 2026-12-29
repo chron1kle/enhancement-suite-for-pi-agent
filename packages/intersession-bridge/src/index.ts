@@ -65,11 +65,21 @@ import {
 } from "./tui-panel.ts";
 import {
   ModelMixerOverlay,
+  pickDefaultMixerSession,
   type MixerModelOption,
   type MixerSession,
   type ModelMixerApplyRequest,
   type ModelMixerData,
 } from "./model-mixer-overlay.ts";
+import {
+  SchedulePolicyOverlay,
+  deriveHandbookPath,
+  readSchedulingPolicyFromDisk,
+  selectSchedulePolicyWorkers,
+  writeSchedulingPolicyToDisk,
+  type SchedulePolicyData,
+  type SchedulePolicyTarget,
+} from "./schedule-policy-overlay.ts";
 import { getMessages } from "./i18n/index.ts";
 import {
   BRIDGE_SPI_SYMBOL,
@@ -414,7 +424,7 @@ export const PROXY_TOOLS = [
 ];
 const READ_ONLY_SUBCOMMANDS = new Set(["status", "expand", "history", "help", "--help", "-h"]);
 const PAUSE_SUBCOMMANDS = new Set(["freeze", "unfreeze", "pause", "resume", "stop"]);
-const STREAMING_SAFE_SUBCOMMANDS = new Set(["model", "answer", "direct-steer", "errors", "help", "--help", "-h"]);
+const STREAMING_SAFE_SUBCOMMANDS = new Set(["model", "schedule-policy", "answer", "direct-steer", "errors", "help", "--help", "-h"]);
 const MUTATING_DELEGATION_SUBCOMMANDS = new Set([
   "on",
   "off",
@@ -1274,7 +1284,12 @@ function openModelMixer(
           backend: row.entry?.binding.backend ?? "pi-rpc",
           ...(row.model ? { model: row.model } : {}),
           ...(row.thinkingLevel && THINKING_LEVEL_ORDER.includes(row.thinkingLevel as WorkerThinkingLevel)
-            ? { thinkingLevel: row.thinkingLevel as WorkerThinkingLevel }
+            ? {
+                thinkingLevel: row.thinkingLevel as WorkerThinkingLevel,
+                ...(row.entry?.binding.pinnedThinkingLevel === true
+                  ? { pinnedThinkingLevel: row.thinkingLevel as WorkerThinkingLevel }
+                  : {}),
+              }
             : {}),
           status: row.status,
           depth: row.depth,
@@ -1308,12 +1323,17 @@ function openModelMixer(
         : thinkingMap
           ? THINKING_LEVEL_ORDER.filter((level) => thinkingMap[level] !== null && thinkingMap[level] !== undefined)
           : undefined;
+      const maxThinkingLevel =
+        supported && supported.length > 0
+          ? THINKING_LEVEL_ORDER.filter((level) => supported.includes(level)).at(-1)
+          : undefined;
       addOption({
         id: `${provider}/${modelId}`,
         provider,
         modelId,
         reasoning: entry.reasoning === true,
         ...(supported ? { supportedThinkingLevels: supported } : {}),
+        ...(maxThinkingLevel ? { maxThinkingLevel } : {}),
       });
     }
     const chains = strategy.getProfileChains();
@@ -1350,12 +1370,17 @@ function openModelMixer(
                     (level) => thinkingMap[level] !== null && thinkingMap[level] !== undefined,
                   )
                 : undefined;
+          const maxThinkingLevel =
+            supported && supported.length > 0
+              ? THINKING_LEVEL_ORDER.filter((level) => supported.includes(level)).at(-1)
+              : undefined;
           addOption({
             id: fullId,
             provider: builtin.provider,
             modelId: builtin.id,
             reasoning: builtin.reasoning === true,
             ...(supported && supported.length > 0 ? { supportedThinkingLevels: supported } : {}),
+            ...(maxThinkingLevel ? { maxThinkingLevel } : {}),
           });
         }
       }
@@ -1366,16 +1391,96 @@ function openModelMixer(
     }
     if (rootParsed && rootHostModel) addOption({ id: rootHostModel, ...rootParsed });
 
+    const activeSessions = sessions.filter((s) => s.isRoot || s.status !== "offline");
+    const defaultSessionName = pickDefaultMixerSession(activeSessions);
+    const defaultSession =
+      activeSessions.find((s) => s.name === defaultSessionName) ?? activeSessions[0];
+    const allModelIds = [...optionMap.values()].map((opt) => opt.id);
+    const rawHints = (() => {
+      if (typeof strategy.getModelStatusHints !== "function") return undefined;
+      try {
+        return strategy.getModelStatusHints(allModelIds, {
+          ...(defaultSession?.profile ? { profile: defaultSession.profile } : {}),
+          ...(defaultSession?.backend ? { backend: defaultSession.backend } : {}),
+        });
+      } catch {
+        return undefined;
+      }
+    })();
+    const normalizedHints = new Map<string, { studioHoldRemainingMs?: number; tags?: readonly string[] }>();
+    if (rawHints && typeof rawHints === "object") {
+      for (const [key, hint] of Object.entries(rawHints)) {
+        if (!hint || typeof hint !== "object") continue;
+        normalizedHints.set(key.trim().toLowerCase(), hint);
+      }
+    }
+    const models: MixerModelOption[] = [...optionMap.values()].map((opt) => {
+      let defaultThinkingLevel = opt.defaultThinkingLevel;
+      if (!defaultThinkingLevel && typeof strategy.resolveDefaultThinkingLevel === "function") {
+        try {
+          const resolvedBackend = opt.id.trim().toLowerCase().startsWith("agy/") ? "agy-cli" : "pi-rpc";
+          const resolved = strategy.resolveDefaultThinkingLevel(
+            opt.id,
+            defaultSession?.profile,
+            resolvedBackend,
+          );
+          if (resolved && THINKING_LEVEL_ORDER.includes(resolved)) {
+            defaultThinkingLevel = resolved;
+          }
+        } catch {
+          // Optional policy hook failure must never break the mixer list.
+        }
+      }
+      const hint =
+        normalizedHints.get(opt.id.trim().toLowerCase()) ??
+        normalizedHints.get(opt.modelId.trim().toLowerCase());
+      const studioHoldRemainingMs =
+        typeof hint?.studioHoldRemainingMs === "number" &&
+        Number.isFinite(hint.studioHoldRemainingMs) &&
+        hint.studioHoldRemainingMs > 0
+          ? hint.studioHoldRemainingMs
+          : undefined;
+      const tags = Array.isArray(hint?.tags)
+        ? hint.tags.filter((tag): tag is string => typeof tag === "string" && tag.trim().length > 0)
+        : undefined;
+      return {
+        ...opt,
+        ...(defaultThinkingLevel ? { defaultThinkingLevel } : {}),
+        ...(studioHoldRemainingMs !== undefined ? { studioHoldRemainingMs } : {}),
+        ...(tags && tags.length > 0 ? { tags } : {}),
+      };
+    });
+
     const cooldownByModel: Record<string, number> = {};
     for (const active of strategy.getActiveCooldowns()) {
       cooldownByModel[active.model.toLowerCase()] = active.remainingMs;
     }
 
+    const fallbackChains: Record<string, readonly string[]> = { ...priorityChains };
+    try {
+      for (const [profileName] of Object.entries(priorityChains)) {
+        const chain = strategy.getProfileFallbackChain?.(profileName) ?? strategy.getPriorityChain(profileName);
+        if (chain.length > 0) fallbackChains[profileName] = chain;
+      }
+    } catch {
+      // Optional strategy hooks must never break the mixer.
+    }
+    const workerFallbackChains: Record<string, readonly string[]> = {};
+    for (const session of sessions) {
+      if (session.isRoot) continue;
+      const workerOverride = strategy.getWorkerFallbackOverride?.(session.name);
+      if (workerOverride && workerOverride.length > 0) {
+        workerFallbackChains[session.name] = workerOverride;
+      }
+    }
+
     return {
-      sessions: sessions.filter((s) => s.isRoot || s.status !== "offline"),
-      models: [...optionMap.values()],
+      sessions: activeSessions,
+      models,
       priorityChains,
       cooldownByModel,
+      fallbackChains,
+      workerFallbackChains,
       isModelSelectable: policy?.isModelSelectable
         ? (c) => policy.isModelSelectable!(c) !== false
         : undefined,
@@ -1454,6 +1559,59 @@ function openModelMixer(
     }
   };
 
+  const onTogglePin = async (request: {
+    sessionName: string;
+    pin: boolean;
+  }): Promise<{ ok: boolean; message: string }> => {
+    if (canWrite && !canWrite()) {
+      return {
+        ok: false,
+        message: "Cannot toggle pin: session is in read-only secondary mode. Run /delegation takeover first.",
+      };
+    }
+    try {
+      await manager.setWorkerModel(request.sessionName, { pin: request.pin });
+      onStatusChange?.();
+      return {
+        ok: true,
+        message: getMessages().mixer.pinSaved(request.pin),
+      };
+    } catch (error) {
+      return {
+        ok: false,
+        message: `${request.sessionName}: ${error instanceof Error ? error.message : String(error)}`,
+      };
+    }
+  };
+
+  const onSaveFallback = async (request: {
+    sessionName: string;
+    profile: string;
+    models: string[];
+    scope: "worker" | "profile";
+  }): Promise<{ ok: boolean; message: string }> => {
+    if (canWrite && !canWrite()) {
+      return {
+        ok: false,
+        message: getMessages().mixer.readOnly,
+      };
+    }
+    try {
+      if (request.scope === "worker") {
+        manager.setWorkerFallbackOverride(request.sessionName, request.models);
+      } else {
+        manager.setProfileFallbackChain(request.profile, request.models);
+      }
+      onStatusChange?.();
+      return { ok: true, message: "ok" };
+    } catch (error) {
+      return {
+        ok: false,
+        message: `${request.sessionName}: ${error instanceof Error ? error.message : String(error)}`,
+      };
+    }
+  };
+
   return Promise.resolve(
     ctx.ui.custom<void>((tui, theme, _keybindings, done) =>
       new ModelMixerOverlay({
@@ -1461,6 +1619,128 @@ function openModelMixer(
         theme,
         getData,
         apply,
+        onTogglePin,
+        onSaveFallback,
+        ...(canWrite ? { canWrite } : {}),
+        done,
+      }),
+    ),
+  );
+}
+
+/**
+ * M10.15 U1-C: `/delegation schedule-policy` interactive overlay.
+ * Slot 0 is the persistent Default Template; subsequent tabs list all valid
+ * orchestrators (online + offline(suspended)) selected solely by the
+ * zero-role-literal capability predicate.
+ */
+function openSchedulePolicy(
+  ctx: ExtensionContext,
+  manager: WorkerManager,
+  getPolicy: () => ModePolicy | undefined,
+  onStatusChange?: () => void,
+  canWrite?: () => boolean,
+): Promise<void> {
+  if (!ctx.hasUI || ctx.mode !== "tui") {
+    ctx.ui.notify("Schedule policy panel requires an interactive TUI session", "warning");
+    return Promise.resolve();
+  }
+  const getData = (): SchedulePolicyData => {
+    const policy = getPolicy();
+    const profiles = policy?.topology?.profiles ?? {};
+    const targets: SchedulePolicyTarget[] = [];
+    const eligible = selectSchedulePolicyWorkers(manager.listWorkerBindings(), profiles);
+    for (const binding of eligible) {
+      const lifecycle = binding.lifecycle as string | undefined;
+      const handbookPath = deriveHandbookPath(binding.sessionFile);
+      targets.push({
+        id: binding.name,
+        profile: binding.profile,
+        ...(binding.parent ? { parent: binding.parent } : {}),
+        status: binding.status,
+        ...(lifecycle ? { lifecycle } : {}),
+        ...(handbookPath ? { handbookPath } : {}),
+        content: handbookPath ? readSchedulingPolicyFromDisk(handbookPath) : "",
+      });
+    }
+    return {
+      defaultTemplate: manager.getDefaultSchedulingPolicyTemplate(),
+      targets,
+      canWrite: canWrite ? canWrite() : manager.isSessionWritable(),
+    };
+  };
+
+  const onSaveDefault = (text: string) => {
+    if (canWrite && !canWrite()) {
+      return { ok: false, message: getMessages().schedulePolicy.readOnly };
+    }
+    try {
+      manager.setDefaultSchedulingPolicyTemplate(text);
+      onStatusChange?.();
+      return { ok: true, message: getMessages().schedulePolicy.savedDefault(text.length) };
+    } catch (error) {
+      return {
+        ok: false,
+        message: getMessages().schedulePolicy.saveFailed(
+          error instanceof Error ? error.message : String(error),
+        ),
+      };
+    }
+  };
+
+  const onSaveWorker = (workerName: string, text: string) => {
+    if (canWrite && !canWrite()) {
+      return { ok: false, message: getMessages().schedulePolicy.readOnly };
+    }
+    const binding = manager.listWorkerBindings().find((item) => item.name === workerName);
+    const handbookPath = deriveHandbookPath(binding?.sessionFile);
+    if (!handbookPath) {
+      return { ok: false, message: getMessages().schedulePolicy.saveFailed("no session file") };
+    }
+    const result = writeSchedulingPolicyToDisk(handbookPath, text);
+    if (!result.ok) {
+      return { ok: false, message: getMessages().schedulePolicy.saveFailed(result.error) };
+    }
+    onStatusChange?.();
+    return { ok: true, message: getMessages().schedulePolicy.savedWorker(workerName, text.length) };
+  };
+
+  const onOverwriteWorkers = (workerNames: readonly string[], text: string) => {
+    if (canWrite && !canWrite()) {
+      return { ok: false, message: getMessages().schedulePolicy.readOnly };
+    }
+    const byName = new Map(manager.listWorkerBindings().map((item) => [item.name, item]));
+    let written = 0;
+    const failures: string[] = [];
+    for (const name of workerNames) {
+      const handbookPath = deriveHandbookPath(byName.get(name)?.sessionFile);
+      if (!handbookPath) {
+        failures.push(name);
+        continue;
+      }
+      const result = writeSchedulingPolicyToDisk(handbookPath, text);
+      if (result.ok) written += 1;
+      else failures.push(`${name}: ${result.error}`);
+    }
+    onStatusChange?.();
+    if (failures.length > 0) {
+      return {
+        ok: written > 0,
+        message: `${getMessages().schedulePolicy.overwritten(written)} ${getMessages().schedulePolicy.saveFailed(failures.join("; "))}`,
+      };
+    }
+    return { ok: true, message: getMessages().schedulePolicy.overwritten(written) };
+  };
+
+  return Promise.resolve(
+    ctx.ui.custom<void>((tui, theme, _keybindings, done) =>
+      new SchedulePolicyOverlay({
+        tui,
+        theme,
+        getData,
+        onSaveDefault,
+        onSaveWorker,
+        onOverwriteWorkers,
         done,
       }),
     ),
@@ -1748,8 +2028,8 @@ export default function delegationPolicyExtension(pi: ExtensionAPI): void {
       const subcommand = subMatch[1]!.toLowerCase();
       const rest = (subMatch[2] ?? "").trim();
       if (!STREAMING_SAFE_SUBCOMMANDS.has(subcommand)) return undefined;
-      // `/delegation model` takes no business arguments; only help flags are tolerated.
-      if (subcommand === "model" && rest && !isHelpFlag(rest)) return undefined;
+      // `/delegation model` and `/delegation schedule-policy` take no business arguments.
+      if ((subcommand === "model" || subcommand === "schedule-policy") && rest && !isHelpFlag(rest)) return undefined;
       return { kind: "delegation", subcommand, rest };
     }
     if (command.toLowerCase() === "hold" && ["list", "help", "--help", "-h"].includes(afterCommand.toLowerCase())) {
@@ -3290,6 +3570,7 @@ export default function delegationPolicyExtension(pi: ExtensionAPI): void {
       case "status": {
         store.flushSync();
         store.load(ctx);
+        manager.applyPersistedFallbackOverrides();
         const lines = await manager.status(rest[0]);
         const mode = store.getMode();
         const all = [
@@ -3490,6 +3771,16 @@ export default function delegationPolicyExtension(pi: ExtensionAPI): void {
       }
       case "model": {
         triggerModelMixer(ctx);
+        return { kind: "handled" };
+      }
+      case "schedule-policy": {
+        void openSchedulePolicy(
+          ctx,
+          manager,
+          () => mountedPolicy,
+          () => updateStatus(ctx),
+          () => leaseIsOwner && manager.isSessionWritable(),
+        );
         return { kind: "handled" };
       }
       case "answer": {
@@ -3744,6 +4035,7 @@ export default function delegationPolicyExtension(pi: ExtensionAPI): void {
       syncProcRuntimeProfile(mountedPolicy);
       await loadProxyInstructions(mountedPolicy);
       store.load(ctx);
+      manager.applyPersistedFallbackOverrides();
       replayHoldQueueFromBranch(ctx);
       ensureHoldQueueWidget(ctx);
       const rootSessionId = ctx.sessionManager.getSessionId();
@@ -4004,6 +4296,7 @@ export default function delegationPolicyExtension(pi: ExtensionAPI): void {
       // stale latch unconditionally so the reloaded state persists normally.
       store.clearStructuralWritesSuppressionForReload();
       store.load(ctx);
+      manager.applyPersistedFallbackOverrides();
       replayHoldQueueFromBranch(ctx);
       ensureHoldQueueWidget(ctx);
       manager.setMainSession(ctx.sessionManager.getSessionId(), ctx.sessionManager.getSessionFile());
@@ -4472,7 +4765,7 @@ export default function delegationPolicyExtension(pi: ExtensionAPI): void {
       });
     }
 
-    pi.registerShortcut("ctrl+alt+m" as Parameters<ExtensionAPI["registerShortcut"]>[0], {
+    pi.registerShortcut("shift+alt+m" as Parameters<ExtensionAPI["registerShortcut"]>[0], {
       description: "Open the global multi-session Model Mixer",
       handler: async (ctx) => {
         if (!delegationModeEnabled) {
@@ -4616,6 +4909,7 @@ export default function delegationPolicyExtension(pi: ExtensionAPI): void {
         store.clearStructuralWritesSuppressionForReload(latestUiCtx?.sessionManager?.getSessionFile());
         store.flushSync();
         if (latestUiCtx) store.load(latestUiCtx);
+        manager.applyPersistedFallbackOverrides();
         const lines = await manager.status(undefined);
         const mode = store.getMode();
         updateStatus();

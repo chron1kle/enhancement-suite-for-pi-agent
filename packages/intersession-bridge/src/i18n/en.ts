@@ -88,7 +88,13 @@ const SUBCOMMAND_HELP = {
     desc: "Open the interactive multi-session Model Mixer overlay.",
     syntax: "/{cmd} model",
     examples: "/{cmd} model",
-    notes: "Available while streaming; shortcut Ctrl+Alt+M opens it directly.",
+    notes: "Available while streaming; shortcut Shift+Alt+M opens it directly. Alt+O toggles dual-tier fallback ordering (Ctrl+S/Alt+S saves the current instance, Ctrl+Shift+S/Alt+Shift+S overwrites the profile chain after confirmation).",
+  },
+  "schedule-policy": {
+    desc: "Open the Scheduling Policy editor overlay for the default template and all eligible orchestrators.",
+    syntax: "/{cmd} schedule-policy",
+    examples: "/{cmd} schedule-policy",
+    notes: "Available while streaming; editing requires the write lease. Slot 0 is the persistent Default Template; Ctrl+S/Alt+S saves the current target, Ctrl+Shift+S/Alt+Shift+S overwrites siblings (or all from Default Template), Ctrl+Shift+A/Alt+Shift+A overwrites all eligible orchestrators after confirmation.",
   },
   answer: {
     desc: "Answer or cancel a pending ask_user / UI question for a worker.",
@@ -152,14 +158,14 @@ export const en = {
     delegationSyntaxLines: (cmd: string): string[] => [
       `  /${cmd} on [resume|renew]  |  /${cmd} off  |  /${cmd} status [worker]  |  /${cmd} takeover  |  /${cmd} renew | resume | pause`,
       `  /${cmd} bind name=<w> cwd=<dir> [backend=...] [profile=...]  |  /${cmd} unbind <w> [discard|suspend]  |  /${cmd} discard <w...|all>`,
-      `  /${cmd} history <w> [...]  |  /${cmd} expand [on|off|1..20]  |  /${cmd} model  |  /${cmd} errors list|test|set|reset|edit|help`,
+      `  /${cmd} history <w> [...]  |  /${cmd} expand [on|off|1..20]  |  /${cmd} model  |  /${cmd} schedule-policy  |  /${cmd} errors list|test|set|reset|edit|help`,
       `  /${cmd} answer <w> <text> [requestId=...] [--cancel]  |  /${cmd} direct-steer <w> <instruction>  |  /${cmd} resident restart|reset|status`,
       `  /${cmd} freeze [on|off|toggle|status] [sec]  |  /${cmd} unfreeze [sec]  |  /${cmd} stop [soft|force|clear]  |  /axioms`,
       `  /${cmd} gc [workers...] [discarded|all] [preview] [force]  |  /${cmd} delete [--confirm]`,
       `  /${cmd} help | --help | -h  |  /${cmd} <subcmd> help`,
     ],
     delegationShortcuts:
-      "Ctrl+Alt+O switch tree/editor focus · Ctrl+Alt+M Model Mixer (Alt+T thinking / Alt+P pin / Alt+R recover) · Alt+Shift+Q stash draft (/hold)",
+      "Ctrl+Alt+O switch tree/editor focus · Shift+Alt+M Model Mixer (Alt+T thinking / Alt+P pin / Alt+R recover / Alt+O fallback order) · Alt+H toggle offline sessions in tree · Alt+Shift+Q stash draft (/hold)",
     delegationExamples: (cmd: string): string =>
       `【Common Examples】/${cmd} on  |  /${cmd} status  |  /${cmd} gc preview  |  /${cmd} bind help`,
     delegationNotes:
@@ -213,9 +219,73 @@ export const en = {
   },
   mixer: {
     shortcutHint:
-      "←/→ or Tab switch · ↑/↓ model · type filter · Alt+T thinking · Alt+P pin · Enter apply · Alt+R recover · Esc close",
+      "Tab/Shift+Tab · Alt+T think · Alt+P pin · Alt+R recover · Alt+O fallback order · Enter · Esc · Shift+Alt+M",
+    tabHint: "Tab/Shift+Tab",
+    filterEmpty: (total: number): string => `Filter: (type to filter) · ${total} models`,
+    filterActive: (query: string, matched: number, total: number): string =>
+      `filter: ${query} · ${matched}/${total} models`,
+    columns: {
+      pri: "PRI",
+      model: "MODEL",
+      thinking: "THINKING",
+      state: "STATE/FLAGS",
+      usage: "USAGE",
+    },
     recoverOnlyPiRpc: "Alt+R applies only to active pi-rpc child sessions",
     pinNa: "Pin is N/A for root and agy-cli sessions",
+    pinSaved: (pin: boolean): string => `Pin: ${pin ? "ON" : "OFF"} (saved)`,
+    readOnly: "Session is in read-only secondary mode. Run /delegation takeover first.",
+    fallbackTitle: "Fallback Order",
+    fallbackHint:
+      "Alt+O exit · Enter/Space toggle · Ctrl+S/Alt+S save instance · Ctrl+Shift+S/Alt+Shift+S save profile · Esc close",
+    fallbackUnsaved: "Unsaved changes",
+    fallbackSavedWorker: (name: string): string => `${name}: fallback order saved for this instance`,
+    fallbackSavedProfile: (profile: string): string => `${profile}: fallback chain saved for entire profile`,
+    fallbackConfirmTitle: "Overwrite entire profile fallback chain?",
+    fallbackConfirmSummary:
+      "This will replace the fallback chain for every worker sharing the current profile. Continue?",
+  },
+  confirmModal: {
+    confirm: "Confirm (Continue)",
+    cancel: "Cancel (Return)",
+    hint: "↑/↓/Tab switch · Enter confirm · Esc cancel",
+  },
+  tree: {
+    offlineHidden: (count: number): string => `offline hidden (${count})`,
+    hideHint: "Alt+H hide offline",
+    showHint: "Alt+H show offline",
+  },
+  schedulePolicy: {
+    defaultTemplateTitle: "Scheduling Policy — Default Template",
+    defaultTemplateTab: "Default Template",
+    workerTitle: (name: string, profile: string): string =>
+      `Scheduling Policy — ${name} [${profile}]`,
+    unsavedBadge: "Unsaved changes",
+    unsavedHint: "Unsaved changes",
+    savedHint: "Saved",
+    saving: "Saving…",
+    readOnly: "Session is in read-only secondary mode. Run /delegation takeover first.",
+    noTargets: "No eligible orchestrators found",
+    tabHint: "Tab/Shift+Tab or Alt+←/→ switch target · ↑/↓/←/→ move · Enter newline · PgUp/PgDn scroll",
+    defaultShortcutHint:
+      "Ctrl+S/Alt+S save default template · Ctrl+Shift+S/Alt+Shift+S overwrite all eligible orchestrators · Esc close",
+    workerShortcutHint:
+      "Ctrl+S/Alt+S save current · Ctrl+Shift+S/Alt+Shift+S overwrite siblings · Ctrl+Shift+A/Alt+Shift+A overwrite all · Esc close",
+    unsavedTitle: "Discard unsaved changes?",
+    unsavedExitSummary: "There are unsaved changes. Discard them and close the panel?",
+    unsavedSwitchSummary: "There are unsaved changes. Discard them and switch targets?",
+    overwriteAllTitle: "Overwrite all eligible orchestrators?",
+    overwriteAllSummary:
+      "This will overwrite the Scheduling Policy section of every eligible orchestrator (online and offline(suspended)). Continue?",
+    overwriteSiblingsTitle: "Overwrite sibling orchestrators?",
+    overwriteSiblingsSummary:
+      "This will overwrite the Scheduling Policy section of all eligible sibling orchestrators under the same parent. Continue?",
+    charLimitError: (got: number, max: number): string =>
+      `HANDBOOK.md exceeds ${max} character limit (would be ${got}).`,
+    savedDefault: (chars: number): string => `Default template saved (${chars} chars).`,
+    savedWorker: (name: string, chars: number): string => `${name}: Scheduling Policy saved (${chars} chars).`,
+    overwritten: (count: number): string => `Overwrote ${count} orchestrator(s).`,
+    saveFailed: (err: string): string => `Save failed: ${err}`,
   },
   tuiBanner: {
     slashDisabled: (rootActor: string): string =>
@@ -290,7 +360,7 @@ export const en = {
     delegationModeBlockedShell: (command: string): string =>
       `Delegation Mode forbids foreground shell: ${command}`,
     delegationControlLine: (cmd: string): string =>
-      `Delegation control plane: /${cmd} on|off|status|takeover|errors|history|expand|bind|unbind|discard|resident|model|answer|direct-steer|freeze|unfreeze|stop|gc|delete|help|/axioms`,
+      `Delegation control plane: /${cmd} on|off|status|takeover|errors|history|expand|bind|unbind|discard|resident|model|schedule-policy|answer|direct-steer|freeze|unfreeze|stop|gc|delete|help|/axioms`,
   },
 } as const;
 
@@ -334,8 +404,63 @@ export type Messages = {
   };
   mixer: {
     shortcutHint: string;
+    tabHint: string;
+    filterEmpty: (total: number) => string;
+    filterActive: (query: string, matched: number, total: number) => string;
+    columns: {
+      pri: string;
+      model: string;
+      thinking: string;
+      state: string;
+      usage: string;
+    };
     recoverOnlyPiRpc: string;
     pinNa: string;
+    pinSaved: (pin: boolean) => string;
+    readOnly: string;
+    fallbackTitle: string;
+    fallbackHint: string;
+    fallbackUnsaved: string;
+    fallbackSavedWorker: (name: string) => string;
+    fallbackSavedProfile: (profile: string) => string;
+    fallbackConfirmTitle: string;
+    fallbackConfirmSummary: string;
+  };
+  confirmModal: {
+    confirm: string;
+    cancel: string;
+    hint: string;
+  };
+  tree: {
+    offlineHidden: (count: number) => string;
+    hideHint: string;
+    showHint: string;
+  };
+  schedulePolicy: {
+    defaultTemplateTitle: string;
+    defaultTemplateTab: string;
+    workerTitle: (name: string, profile: string) => string;
+    unsavedBadge: string;
+    unsavedHint: string;
+    savedHint: string;
+    saving: string;
+    readOnly: string;
+    noTargets: string;
+    tabHint: string;
+    defaultShortcutHint: string;
+    workerShortcutHint: string;
+    unsavedTitle: string;
+    unsavedExitSummary: string;
+    unsavedSwitchSummary: string;
+    overwriteAllTitle: string;
+    overwriteAllSummary: string;
+    overwriteSiblingsTitle: string;
+    overwriteSiblingsSummary: string;
+    charLimitError: (got: number, max: number) => string;
+    savedDefault: (chars: number) => string;
+    savedWorker: (name: string, chars: number) => string;
+    overwritten: (count: number) => string;
+    saveFailed: (err: string) => string;
   };
   tuiBanner: {
     slashDisabled: (rootActor: string) => string;

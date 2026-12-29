@@ -18,6 +18,7 @@ import {
   buildTemporaryWorkingMemoryMessage,
   DEFAULT_WORKING_MEMORY_OPTIONS,
   isT1HousekeepingPreparation,
+  WORKING_MEMORY_HIGH_WATER_TOKENS,
 } from "./outline.ts";
 import {
   applyThinkingEvaporation,
@@ -53,6 +54,23 @@ import {
   type WorkPhase,
 } from "./types.ts";
 import {
+  allocateBreakdownBarCells,
+  buildContextBreakdownSnapshot,
+  CONTEXT_BREAKDOWN_GLYPHS,
+  CONTEXT_BREAKDOWN_SEGMENT_KEYS,
+  formatContextBreakdownCompactStatus,
+  formatContextBreakdownReport,
+  registerSelfCompactionSpi,
+  renderBreakdownUnicodeBar,
+  resolveBreakdownBarCells,
+  SELF_COMPACTION_SPI_SYMBOL,
+  type ContextBreakdownOptions,
+  type ContextBreakdownSegment,
+  type ContextBreakdownSegmentKey,
+  type ContextBreakdownSnapshot,
+  type SelfCompactionReadOnlySpi,
+} from "./context-breakdown.ts";
+import {
   applyPhaseNodeNumbering,
   buildPhaseBacklogHint,
   buildPhaseReplacementCommitRange,
@@ -71,6 +89,23 @@ import {
 } from "./phase-control.ts";
 
 export * from "./types.ts";
+export {
+  allocateBreakdownBarCells,
+  buildContextBreakdownSnapshot,
+  CONTEXT_BREAKDOWN_GLYPHS,
+  CONTEXT_BREAKDOWN_SEGMENT_KEYS,
+  formatContextBreakdownCompactStatus,
+  formatContextBreakdownReport,
+  registerSelfCompactionSpi,
+  renderBreakdownUnicodeBar,
+  resolveBreakdownBarCells,
+  SELF_COMPACTION_SPI_SYMBOL,
+  type ContextBreakdownOptions,
+  type ContextBreakdownSegment,
+  type ContextBreakdownSegmentKey,
+  type ContextBreakdownSnapshot,
+  type SelfCompactionReadOnlySpi,
+};
 export {
   applyPhaseNodeNumbering,
   buildPhaseBacklogHint,
@@ -151,6 +186,7 @@ export {
   formatWorkingMemoryLine,
   HOUSEKEEPING_CONTEXT_GUIDANCE_PREFIX,
   isT1HousekeepingPreparation,
+  WORKING_MEMORY_HIGH_WATER_TOKENS,
 } from "./outline.ts";
 export {
   applyFoldsToMessages,
@@ -207,6 +243,9 @@ export function isSelfCompactionDisabledByEnv(env: NodeJS.ProcessEnv = process.e
   return normalized === "1" || normalized === "true";
 }
 
+const SOFT_SUMMARY_HINT = getMessages().summarySoftStructure;
+const SOFT_ARCHIVE_HINT = getMessages().archiveTasksSoftStructure;
+
 const CompactPrepareParams = Type.Object({
   induction: Type.String({
     minLength: 1,
@@ -252,7 +291,7 @@ const CompactCommitStubSchema = Type.Object({
   ),
   summary: Type.String({
     minLength: 1,
-    description: "Non-empty replacement summary for this tool result payload.",
+    description: `Non-empty replacement summary for this tool result payload. ${SOFT_SUMMARY_HINT}`,
   }),
   label: Type.Optional(
     Type.String({ description: "Optional concise label shown in the stub header." }),
@@ -270,8 +309,7 @@ const CompactCommitRangeSchema = Type.Object({
   }),
   summary: Type.String({
     minLength: 1,
-    description:
-      "Self-contained replacement summary preserving key conclusions, file paths, commands, and decisions from this range.",
+    description: `Self-contained replacement summary preserving key conclusions, file paths, commands, and decisions from this range. ${SOFT_SUMMARY_HINT}`,
   }),
   label: Type.Optional(
     Type.String({
@@ -292,16 +330,16 @@ const CompactCommitArchiveTaskSchema = Type.Object({
     }),
   ),
   artifacts: Type.Array(Type.String({ minLength: 1 }), {
-    description: "Concrete artifacts produced by the task (paths, commits, reports).",
+    description: `Concrete artifacts produced by the task (paths, commits, reports). ${SOFT_ARCHIVE_HINT}`,
   }),
   keyDecisions: Type.Optional(
     Type.Array(Type.String({ minLength: 1 }), {
-      description: "Key decisions worth preserving in the archive card.",
+      description: `Key decisions worth preserving in the archive card. ${SOFT_ARCHIVE_HINT}`,
     }),
   ),
   residualRisks: Type.Optional(
     Type.Array(Type.String({ minLength: 1 }), {
-      description: "Residual risks or follow-ups worth preserving in the archive card.",
+      description: `Residual risks or follow-ups worth preserving in the archive card. ${SOFT_ARCHIVE_HINT}`,
     }),
   ),
 });
@@ -322,7 +360,7 @@ const CompactCommitParams = Type.Object({
   archiveTasks: Type.Optional(
     Type.Array(CompactCommitArchiveTaskSchema, {
       description:
-        "M10.6 structured task archive: archive one or more terminal historical tasks into fixed-schema archive cards with welded session/branch-memory/bridge indexes. When passed without ranges, runs immediately WITHOUT compact_prepare or Stage 2 lock (parallel tools allowed in the same turn).",
+        `M10.6 structured task archive: archive one or more terminal historical tasks into fixed-schema archive cards with welded session/branch-memory/bridge indexes. When passed without ranges, runs immediately WITHOUT compact_prepare or Stage 2 lock (parallel tools allowed in the same turn). ${SOFT_ARCHIVE_HINT}`,
     }),
   ),
   allowFullFold: Type.Optional(
@@ -364,8 +402,7 @@ const PhaseTransitionParams = Type.Object({
         }),
         summary: Type.Optional(
           Type.String({
-            description:
-              "Optional concise summary appended after the auto-generated objective operation log and memory pointers.",
+            description: `Optional concise summary appended after the auto-generated objective operation log and memory pointers. ${SOFT_SUMMARY_HINT}`,
           }),
         ),
       }),
@@ -395,6 +432,15 @@ function formatStatusReport(
   lines.push(msg.statusActiveBatches(analysis.activeBatches.length));
   lines.push(msg.statusEffectiveFolds(analysis.effectiveRanges.length));
   lines.push(msg.statusInPlaceStubs(analysis.activeStubToolResults.length));
+
+  const snapshot = buildContextBreakdownSnapshot(ctx.sessionManager, {
+    analysis,
+    contextWindow: ctx.model?.contextWindow,
+    protectedTailSteps,
+    toolRetention,
+  });
+  const uiWidth = (ctx.ui as { terminal?: { columns?: number } } | undefined)?.terminal?.columns;
+  lines.push(formatContextBreakdownReport(snapshot, { width: uiWidth }));
 
   if (analysis.effectiveRanges.length > 0) {
     let totalOriginalTokens = 0;
@@ -466,10 +512,66 @@ export function createSelfCompactionExtension(options: SelfCompactionOptions = {
   }
 
   let armedState: ArmedState | null = null;
+  let activeSessionManager: ExtensionContext["sessionManager"] | undefined;
+  let activeContextWindow: number | undefined;
+  let disposeSpi: (() => void) | undefined;
 
   const clearArmedState = (): void => {
     armedState = null;
   };
+
+  const trackActiveContext = (ctx: ExtensionContext): void => {
+    activeSessionManager = ctx.sessionManager;
+    activeContextWindow = ctx.model?.contextWindow;
+  };
+
+  const ensureSpiRegistered = (): void => {
+    if (disposeSpi) return;
+    disposeSpi = registerSelfCompactionSpi(() => ({
+      sessionManager: activeSessionManager,
+      contextWindow: activeContextWindow,
+      protectedTailSteps,
+      toolRetention: activeSessionManager
+        ? { sessionKey: activeSessionManager.getSessionId?.(), ...options.toolRetention }
+        : options.toolRetention,
+      lockedProtectedFromEntryId: armedState?.protectedFromEntryId,
+    }));
+  };
+
+  const updateCompactStatus = (ctx: ExtensionContext, analysis?: ReturnType<typeof analyzeBranch>): void => {
+    const ui = ctx.ui as
+      | { setStatus?: (key: string, text: string | undefined) => void; terminal?: { columns?: number } }
+      | undefined;
+    if (!ui || typeof ui.setStatus !== "function") return;
+    try {
+      const snapshot = buildContextBreakdownSnapshot(ctx.sessionManager, {
+        analysis,
+        contextWindow: ctx.model?.contextWindow,
+        protectedTailSteps,
+        toolRetention: {
+          sessionKey: ctx.sessionManager.getSessionId?.(),
+          ...options.toolRetention,
+        },
+        lockedProtectedFromEntryId: armedState?.protectedFromEntryId,
+      });
+      const width = typeof ui.terminal?.columns === "number" ? ui.terminal.columns : undefined;
+      ui.setStatus("self-compaction", formatContextBreakdownCompactStatus(snapshot, { width }));
+    } catch {
+      // Status bar update is best-effort and must never interrupt context projection.
+    }
+  };
+
+  const clearCompactStatus = (ctx: ExtensionContext): void => {
+    const ui = ctx.ui as { setStatus?: (key: string, text: string | undefined) => void } | undefined;
+    if (!ui || typeof ui.setStatus !== "function") return;
+    try {
+      ui.setStatus("self-compaction", undefined);
+    } catch {
+      // Ignore cleanup errors.
+    }
+  };
+
+  ensureSpiRegistered();
 
   const resolveSessionKey = (ctx: unknown): string | undefined => {
     const sessionManager = (ctx as { sessionManager?: { getSessionId?: () => string } } | undefined)
@@ -1321,6 +1423,8 @@ export function createSelfCompactionExtension(options: SelfCompactionOptions = {
 
   // Context projection hook: Duty A (apply active folds) + Duty B (temporarily append Session Tree Outline or Working Memory)
   pi.on("context", (event, ctx) => {
+    trackActiveContext(ctx);
+    ensureSpiRegistered();
     let currentMessages = event.messages;
     let retentionApplied = false;
     const retentionOptions = retentionOptionsFor(ctx);
@@ -1335,6 +1439,7 @@ export function createSelfCompactionExtension(options: SelfCompactionOptions = {
       protectedTailSteps,
       ...retentionOptions,
     });
+    updateCompactStatus(ctx, analysis);
     const stubbed = applyStubToolResults(currentMessages, analysis);
     const { messages: foldedMessages, appliedCount } = applyFoldsToMessages(stubbed.messages, analysis);
     const stubApplied = stubbed.appliedCount;
@@ -1389,11 +1494,23 @@ export function createSelfCompactionExtension(options: SelfCompactionOptions = {
         analysis,
         computePhaseNodeGroups(analysis, nodeOptions),
       );
+      const wmSnapshot = estimateWorkingMemory(
+        ctx.sessionManager,
+        analysis,
+        ctx.model?.contextWindow,
+        retentionOptions,
+        projectedMessages,
+        thinkingApplied ? thinkingResult : undefined,
+      );
       const phaseHudMsg = buildPhaseStatusHudMessage(
         phaseSnapshot,
         numbered.nodeMap.size,
         Date.now(),
         heavyNodes,
+        {
+          estimatedTokens: wmSnapshot.estimatedTokens,
+          heavyOutputCount: wmSnapshot.heavyOutputCount,
+        },
       );
       const resultMessages = numbered.messages.slice();
       if (workingMemoryMsg) resultMessages.push(workingMemoryMsg);
@@ -1415,20 +1532,34 @@ export function createSelfCompactionExtension(options: SelfCompactionOptions = {
   pi.on("agent_settled", () => {
     clearArmedState();
   });
-  pi.on("session_start", () => {
+  pi.on("session_start", (_event, ctx) => {
     clearArmedState();
+    trackActiveContext(ctx);
+    ensureSpiRegistered();
+    updateCompactStatus(ctx);
   });
-  pi.on("session_tree", () => {
+  pi.on("session_tree", (_event, ctx) => {
     clearArmedState();
+    trackActiveContext(ctx);
+    updateCompactStatus(ctx);
   });
   pi.on("session_before_switch", (_event, ctx) => {
     clearArmedState();
     clearSessionRetentionCache(ctx);
+    activeSessionManager = undefined;
+    activeContextWindow = undefined;
     consecutiveOmittedPhaseReplacements = 0;
   });
   pi.on("session_shutdown", (_event, ctx) => {
     clearArmedState();
     clearSessionRetentionCache(ctx);
+    clearCompactStatus(ctx);
+    activeSessionManager = undefined;
+    activeContextWindow = undefined;
+    if (disposeSpi) {
+      disposeSpi();
+      disposeSpi = undefined;
+    }
   });
 
   // Lightweight human-facing slash command for status & unfold
@@ -1550,10 +1681,18 @@ export function createSelfCompactionExtension(options: SelfCompactionOptions = {
           unfoldedBatchIds,
         };
         pi.appendEntry(SELF_CONTEXT_UNFOLD_CUSTOM_TYPE, unfoldData);
-        notify(
-          `Unfolded ${unfoldedBatchIds.length} self-compaction batch(es): ${unfoldedBatchIds.join(", ")}. Original messages restored in context projection.`,
-          "info",
-        );
+        const restoredSnapshot = buildContextBreakdownSnapshot(ctx.sessionManager, {
+          contextWindow: ctx.model?.contextWindow,
+          protectedTailSteps,
+          toolRetention: {
+            sessionKey: ctx.sessionManager.getSessionId?.(),
+            ...options.toolRetention,
+          },
+        });
+        const uiWidth = (ctx.ui as { terminal?: { columns?: number } } | undefined)?.terminal?.columns;
+        const confirmLine = formatContextBreakdownCompactStatus(restoredSnapshot, { width: uiWidth });
+        updateCompactStatus(ctx);
+        notify(`${getMessages().unfoldConfirmed(unfoldedBatchIds.length, unfoldedBatchIds)}\n${confirmLine}`, "info");
         return;
       }
 

@@ -194,7 +194,8 @@ async function importContracts() {
   assert.equal(typeof tui.VStack, "function", "VStack missing");
   assert.equal(typeof tui.matchesKey, "function", "matchesKey missing");
   assert.equal(tui.matchesKey("\x1b[111;7u", "ctrl+alt+o"), true, "Kitty ctrl+alt+o mismatch");
-  assert.equal(tui.matchesKey("\x1b[109;7u", "ctrl+alt+m"), true, "Kitty ctrl+alt+m mismatch");
+  assert.equal(tui.matchesKey("\x1b[109;4u", "shift+alt+m"), true, "Kitty shift+alt+m mismatch");
+  assert.equal(tui.matchesKey("\x1b[109;7u", "shift+alt+m"), false, "legacy ctrl+alt+m must not match shift+alt+m");
   assert.equal(tui.matchesKey("\x1b[113;4u", "alt+shift+q"), true, "Kitty alt+shift+q mismatch");
   assert.equal(tui.matchesKey("\x1b[81;4u", "alt+shift+q"), true, "Kitty alt+shift+Q mismatch");
   return { tui, codingAgent };
@@ -706,6 +707,7 @@ async function verifyFocusableContracts(results) {
   const branchIndex = results["branch-memory"].mod;
   const errorRulesMod = await importDistModule("intersession-bridge", "error-rules-editor.js");
   const tuiPanelMod = await importDistModule("intersession-bridge", "tui-panel.js");
+  const schedulePolicyMod = await importDistModule("intersession-bridge", "schedule-policy-overlay.js");
   const enhancedUiMod = await importDistModule("enhanced-tree", "enhanced-tree-ui.js");
 
   const theme = makeTheme();
@@ -735,6 +737,19 @@ async function verifyFocusableContracts(results) {
           theme,
           getData: () => ({ sessions: [], models: [], priorityChains: {}, cooldownByModel: {} }),
           apply: async () => ({ ok: true, message: "ok" }),
+          done: () => {},
+        }),
+    },
+    {
+      label: "SchedulePolicyOverlay",
+      create: () =>
+        new schedulePolicyMod.SchedulePolicyOverlay({
+          tui: tuiStub,
+          theme,
+          getData: () => ({ defaultTemplate: "", targets: [], canWrite: true }),
+          onSaveDefault: () => ({ ok: true, message: "ok" }),
+          onSaveWorker: () => ({ ok: true, message: "ok" }),
+          onOverwriteWorkers: () => ({ ok: true, message: "ok" }),
           done: () => {},
         }),
     },

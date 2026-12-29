@@ -5,7 +5,14 @@ import { applyHandbookUpdateAsync, HandbookCache } from "./handbook-store.ts";
 import { queryMemory } from "./memory-store.ts";
 import { isSessionWritable, readOnlySecondaryMessage } from "./session-lease-guard.ts";
 import { getBranchMemoryPaths, isCompanionInitialized } from "./storage.ts";
-import { HANDBOOK_SECTIONS, MAX_HANDBOOK_CHARS, USER_AMENDED_SECTION } from "./types.ts";
+import {
+  ACTIVE_DECISIONS_SECTION,
+  HANDBOOK_SECTIONS,
+  LEGACY_ACTIVE_DECISIONS_SECTION,
+  MAX_HANDBOOK_CHARS,
+  SCHEDULING_POLICY_SECTION,
+  USER_AMENDED_SECTION,
+} from "./types.ts";
 
 const MemoryQueryParams = Type.Object({
   action: Type.Union(
@@ -56,13 +63,20 @@ const MemoryQueryParams = Type.Object({
   ),
 });
 
-const HandbookSectionSchema = Type.Union([
-  Type.Literal(HANDBOOK_SECTIONS[0]),
-  Type.Literal(HANDBOOK_SECTIONS[1]),
-  Type.Literal(HANDBOOK_SECTIONS[2]),
-  Type.Literal(HANDBOOK_SECTIONS[3]),
-  Type.Literal(HANDBOOK_SECTIONS[4]),
-]);
+const HandbookSectionSchema = Type.Union(
+  [
+    Type.Literal(HANDBOOK_SECTIONS[0]),
+    Type.Literal(HANDBOOK_SECTIONS[1]),
+    Type.Literal(HANDBOOK_SECTIONS[2]),
+    Type.Literal(HANDBOOK_SECTIONS[3]),
+    Type.Literal(HANDBOOK_SECTIONS[4]),
+    Type.Literal(HANDBOOK_SECTIONS[5]),
+    Type.Literal(LEGACY_ACTIVE_DECISIONS_SECTION),
+  ],
+  {
+    description: `Target handbook section (${HANDBOOK_SECTIONS.join(" | ")}). Legacy alias "${LEGACY_ACTIVE_DECISIONS_SECTION}" maps to "${ACTIVE_DECISIONS_SECTION}". "${SCHEDULING_POLICY_SECTION}" is hot-mounted and editable by agents—Modify this section with caution. "${USER_AMENDED_SECTION}" requires explicit user approval and allowUserAmended: true.`,
+  },
+);
 
 const HandbookUpdateParams = Type.Object({
   action: Type.Union(
@@ -164,13 +178,14 @@ export function registerBranchMemoryTools(
   pi.registerTool({
     name: "handbook_update",
     label: "Handbook Update",
-    description: `Update the branch-scoped live HANDBOOK.md (${HANDBOOK_SECTIONS.join(", ")}). Current HANDBOOK.md state (single-line empty-state notice or hot/cold projected content) is always mounted in real time at [Branch Handbook] near the request tail—update directly with replace_section, append_item, remove_item, or set_full and never call action="read" before routine updates (reserve on-demand "read" solely for cold-folded Exploration Trail details). "${USER_AMENDED_SECTION}" is protected: never modify or delete it without explicit user approval and allowUserAmended: true. Record common directories/key file paths, high-frequency term definitions, tacit conventions/habits, active decisions, exploration baselines, and open questions within the ${MAX_HANDBOOK_CHARS}-character limit without shifting focus from the user's primary task.`,
+    description: `Update the branch-scoped live HANDBOOK.md (${HANDBOOK_SECTIONS.join(", ")}). Current HANDBOOK.md state (single-line empty-state notice or hot/cold projected content) is always mounted in real time at [Branch Handbook] near the request tail—update directly with replace_section, append_item, remove_item, or set_full and never call action="read" before routine updates (reserve on-demand "read" solely for cold-folded Exploration Trail details). "${USER_AMENDED_SECTION}" is protected: never modify or delete it without explicit user approval and allowUserAmended: true. "${SCHEDULING_POLICY_SECTION}" is hot-mounted and agent-editable—Modify this section with caution. Record common directories/key file paths, high-frequency term definitions, tacit conventions/habits, active decisions, exploration baselines, open questions, and natural-language scheduling policy within the ${MAX_HANDBOOK_CHARS}-character limit without shifting focus from the user's primary task.`,
     promptSnippet:
-      "Update branch-scoped live HANDBOOK.md directly via replace_section/append_item/remove_item/set_full (live state is mounted at [Branch Handbook]; never pre-read; allowUserAmended: true required for Amended by user).",
+      "Update branch-scoped live HANDBOOK.md directly via replace_section/append_item/remove_item/set_full (6 sections; live state is mounted at [Branch Handbook]; never pre-read; allowUserAmended: true required for Amended by user; modify Scheduling Policy with caution).",
     promptGuidelines: [
       'Live HANDBOOK.md state (empty-state notice or hot/cold projected content) is always mounted under [Branch Handbook] near the request tail; call replace_section, append_item, remove_item, or set_full directly and NEVER call handbook_update({ action: "read" }) before routine updates (reserve on-demand read solely for cold-folded Exploration Trail details).',
-      `Keep HANDBOOK.md concise and under ${MAX_HANDBOOK_CHARS} characters across the ${HANDBOOK_SECTIONS.length} sections (Tacit Conventions: common project directories/key file paths, high-frequency term definitions, tacit reasoning/collaboration habits; Active Decisions & Scheduling Overrides; Exploration Trail [cold-folded when >1,500 chars unless tagged [P0]]; Open / Suspended Questions; ${USER_AMENDED_SECTION} [protected]).`,
+      `Keep HANDBOOK.md concise and under ${MAX_HANDBOOK_CHARS} characters across the ${HANDBOOK_SECTIONS.length} sections (Tacit Conventions: common project directories/key file paths, high-frequency term definitions, tacit reasoning/collaboration habits; ${ACTIVE_DECISIONS_SECTION} [legacy alias: ${LEGACY_ACTIVE_DECISIONS_SECTION}]; Exploration Trail [cold-folded when >1,500 chars unless tagged [P0]]; Open / Suspended Questions; ${USER_AMENDED_SECTION} [protected]; ${SCHEDULING_POLICY_SECTION} [hot, Modify this section with caution]).`,
       `Never modify or delete "${USER_AMENDED_SECTION}" entries without asking the user first and receiving explicit approval; only then retry with allowUserAmended: true.`,
+      `"${SCHEDULING_POLICY_SECTION}" does not require allowUserAmended, but Modify this section with caution because it governs natural-language scheduling policy.`,
       "Optional inline tags [P0], [user], and [until: YYYY-MM-DD] are supported; never silently alter expired [until: ...] or Amended by user items—verify with the user first.",
       "Treat [Branch Handbook] strictly as background reference and standing constraints—never let tail recency shift focus away from the user's primary task.",
     ],

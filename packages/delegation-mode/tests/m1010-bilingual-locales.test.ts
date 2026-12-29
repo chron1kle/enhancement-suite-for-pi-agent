@@ -27,6 +27,7 @@ const REPO_ROOT = dirname(dirname(PKG_DIR));
 const REQUIRED_STATIC_FILES = [
   "proxy.md",
   "orchestrator.md",
+  "asking.md",
   "worker.md",
   "daemon.md",
   "prompts/leaf-core.md",
@@ -172,18 +173,18 @@ test("M1010-REGEX-AND-DOCS: bilingual regex unions match both EN/ZH and docs doc
   // Root README & package README updates.
   const rootReadme = readFileSync(join(REPO_ROOT, "README.md"), "utf8");
   for (const token of [
-    "v0.10.2",
-    "enhancement-suite-for-pi-agent-v0.10.2-bundle-en.zip",
-    "enhancement-suite-for-pi-agent-v0.10.2-bundle-en.tar.gz",
-    "enhancement-suite-for-pi-agent-v0.10.2-bundle-zh.zip",
-    "enhancement-suite-for-pi-agent-v0.10.2-bundle-zh.tar.gz",
+    "v0.10.3",
+    "enhancement-suite-for-pi-agent-v0.10.3-bundle-en.zip",
+    "enhancement-suite-for-pi-agent-v0.10.3-bundle-en.tar.gz",
+    "enhancement-suite-for-pi-agent-v0.10.3-bundle-zh.zip",
+    "enhancement-suite-for-pi-agent-v0.10.3-bundle-zh.tar.gz",
     "--locale=en",
     "--locale=zh",
     "PI_SUITE_LOCALE=zh",
     "Alt+T",
     "Alt+P",
     "Alt+R",
-    "Ctrl+Alt+M",
+    "Shift+Alt+M",
     "Alt+Shift+Q",
     '"terminal.integrated.macOptionIsMeta": true',
     "1.10.0",

@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 460" width="920" height="460" role="img" aria-labelledby="t d" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">
+  <title id="t">Multi-level delegation Sessions Tree in a dark terminal window</title>
+  <desc id="d">Static illustration of proxy root, orchestrator, builder, reviewer and researcher with status labels, dual W and delta timers, context waterline and shortcut footer.</desc>
+  <rect x="8" y="8" width="904" height="444" rx="12" fill="#0d1117" stroke="#30363d" stroke-width="1.5"/>
+  <path d="M8 40 H912" stroke="#30363d" stroke-width="1"/>
+  <text x="22" y="28" font-size="12" fill="#8b949e">pi-rpc · sessions · belowEditor tree</text>
+  <text x="730" y="28" font-size="11" fill="#8b949e">Ctrl+Alt+O Focus Tree</text>
+
+  <rect x="22" y="52" width="350" height="350" rx="8" fill="#0b0f14" stroke="#30363d" stroke-width="1"/>
+  <text x="36" y="74" font-size="11" fill="#58a6ff">EDITOR · proxy (root)</text>
+  <path d="M22 84 H372" stroke="#21262d" stroke-width="1"/>
+  <text x="36" y="106" font-size="11" fill="#e6edf3">&gt; /delegation bind name=orchestrator</text>
+  <text x="36" y="130" font-size="11" fill="#3fb950">[host_idle] root session ready</text>
+  <text x="36" y="154" font-size="11" fill="#8b949e">W 00:12:04   Δ 00:00:03</text>
+  <text x="36" y="178" font-size="11" fill="#e6edf3">ctx 184k / 1000k (18.4%)</text>
+  <rect x="36" y="188" width="322" height="8" rx="4" fill="#21262d"/>
+  <rect x="36" y="188" width="8" height="8" fill="#58a6ff"/>
+  <rect x="44" y="188" width="31" height="8" fill="#d29922"/>
+  <rect x="75" y="188" width="6" height="8" fill="#f85149"/>
+  <rect x="81" y="188" width="14" height="8" fill="#3fb950"/>
+  <text x="36" y="214" font-size="11" fill="#bc8cff">Branch Handbook: 6 sections mounted</text>
+  <text x="36" y="238" font-size="11" fill="#8b949e">[P0] stays HOT · COLD &gt;1500 chars</text>
+  <text x="36" y="266" font-size="11" fill="#d29922">⚠ Pending prune: 1 (aboveEditor · idle)</text>
+  <text x="36" y="308" font-size="12" fill="#e6edf3">&gt; _</text>
+  <text x="36" y="336" font-size="10" fill="#6e7681">input focused · Enter sends</text>
+  <text x="36" y="376" font-size="11" fill="#8b949e">--- belowEditor · Sessions Tree ---</text>
+
+  <rect x="386" y="52" width="512" height="350" rx="8" fill="#0b0f14" stroke="#30363d" stroke-width="1"/>
+  <text x="400" y="74" font-size="11" fill="#58a6ff">SESSIONS TREE · 3 levels · 5 nodes</text>
+  <path d="M386 84 H898" stroke="#21262d" stroke-width="1"/>
+  <text x="400" y="106" font-size="10" fill="#6e7681">NODE</text>
+  <text x="590" y="106" font-size="10" fill="#6e7681">STATUS</text>
+  <text x="735" y="106" font-size="10" fill="#6e7681">W / Δ</text>
+  <text x="400" y="134" font-size="11" fill="#e6edf3">proxy (root)</text>
+  <text x="590" y="134" font-size="11" fill="#3fb950">host_idle</text>
+  <text x="735" y="134" font-size="10" fill="#8b949e">W 00:12:04 Δ 00:00:03</text>
+  <text x="400" y="164" font-size="11" fill="#e6edf3">├─ orchestrator</text>
+  <text x="590" y="164" font-size="11" fill="#d29922">waiting_llm</text>
+  <text x="735" y="164" font-size="10" fill="#8b949e">W 00:09:41 Δ 00:00:12</text>
+  <text x="400" y="194" font-size="11" fill="#e6edf3">│  ├─ builder</text>
+  <text x="590" y="194" font-size="11" fill="#58a6ff">running_tool</text>
+  <text x="735" y="194" font-size="10" fill="#8b949e">W 00:07:15 Δ 00:00:02</text>
+  <text x="400" y="224" font-size="11" fill="#e6edf3">│  ├─ reviewer</text>
+  <text x="590" y="224" font-size="11" fill="#3fb950">idle</text>
+  <text x="735" y="224" font-size="10" fill="#8b949e">W 00:05:02 Δ 00:00:01</text>
+  <text x="400" y="254" font-size="11" fill="#8b949e">│  └─ researcher</text>
+  <text x="590" y="254" font-size="11" fill="#6e7681">offline(suspended)</text>
+  <text x="735" y="254" font-size="10" fill="#6e7681">W 00:03:58 Δ 00:00:00</text>
+  <path d="M386 284 H898" stroke="#21262d" stroke-width="1"/>
+  <text x="400" y="304" font-size="11" fill="#58a6ff">CONTEXT WATERLINE · hot context</text>
+  <text x="400" y="328" font-size="10" fill="#e6edf3">builder</text>
+  <text x="490" y="328" font-size="10" fill="#8b949e">72k / 1000k (7.2%)</text>
+  <rect x="630" y="320" width="240" height="7" rx="3" fill="#21262d"/>
+  <rect x="630" y="320" width="17" height="7" rx="3" fill="#3fb950"/>
+  <text x="400" y="352" font-size="10" fill="#e6edf3">orchestrator</text>
+  <text x="490" y="352" font-size="10" fill="#8b949e">96k / 1000k (9.6%)</text>
+  <rect x="630" y="344" width="240" height="7" rx="3" fill="#21262d"/>
+  <rect x="630" y="344" width="23" height="7" rx="3" fill="#d29922"/>
+  <text x="400" y="376" font-size="10" fill="#e6edf3">proxy (root)</text>
+  <text x="490" y="376" font-size="10" fill="#8b949e">184k / 1000k (18.4%)</text>
+  <rect x="630" y="368" width="240" height="7" rx="3" fill="#21262d"/>
+  <rect x="630" y="368" width="44" height="7" rx="3" fill="#58a6ff"/>
+  <text x="400" y="394" font-size="10" fill="#6e7681">2 workers active · prune waits for all-idle</text>
+
+  <rect x="22" y="412" width="876" height="32" rx="8" fill="#161b22" stroke="#30363d" stroke-width="1"/>
+  <text x="36" y="432" font-size="11" fill="#e6edf3">Shift+Alt+M Mixer</text>
+  <text x="232" y="432" font-size="11" fill="#e6edf3">Ctrl+Alt+O Focus Tree</text>
+  <text x="452" y="432" font-size="11" fill="#e6edf3">Alt+Shift+Q Hold Queue</text>
+</svg>

@@ -4,7 +4,7 @@ Delegation Mode policy package for the Pi Agent Suite: a self-contained policy a
 extension that provides `/axioms`, policy hooks, a resident daemon observer/self-healing runtime,
 a data-driven model scheduling strategy, and a deterministic System Prompt composer. The delegation
 control-plane commands (`/delegation`, `/freeze`, `/unfreeze`, `/stop`, `/hold`) and shortcuts
-(`ctrl+alt+o`, `ctrl+alt+m`, `alt+shift+q`) are exclusively registered by `intersession-bridge`
+(`ctrl+alt+o`, `shift+alt+m`, `alt+shift+q`) are exclusively registered by `intersession-bridge`
 (inside `/delegation model`, `Alt+T` / `Alt+P` / `Alt+R` control thinking level, pin, and force recover).
 
 ## Package layout
@@ -71,15 +71,18 @@ With no `modelPolicy`, the strategy degrades to a neutral pass-through with empt
 - **Dual-layer `[Branch Handbook]` physical isolation**: `<session>.branch-memory/HANDBOOK.md` is
   物理隔离 (physically isolated) per session JSONL; frontstage `proxy` and background `orchestrator`
   each autonomously maintain their own handbook (`双层各自自治`), never overwriting each other.
-  Leaf sessions (`worker` / `read-only`) do not mount `[Branch Handbook]`. Each handbook's five
+  Leaf sessions (`worker` / `read-only`) do not mount `[Branch Handbook]`. Each handbook's six
   sections collect **常用项目目录** / key file paths, **高频概念词汇释义**, tacit collaboration
-  habits (**默会习惯**), active decisions, exploration baselines, open questions, and protected
-  `Amended by user` entries (losslessly compatible with legacy 4-section files; `parseHandbookMarkdown`
-  ignores `## ` inside fenced code blocks). `handbook_update` refuses writes/deletes touching
-  `Amended by user` (including `set_full` diffs and `remove_item` omitting `section`) unless
-  `allowUserAmended: true` is passed after explicit user approval (commits tagged `user-authorized`;
-  `/handbook` direct human edits remain unrestricted). Hot/cold projection keeps `Tacit Conventions`,
-  `Active Decisions & Scheduling Overrides`, `Open / Suspended Questions`, `Amended by user`, and
+  habits (**默会习惯**), active decisions, exploration baselines, open questions, hard-locked
+  `Amended by user` entries, and the 6th always-hot `Scheduling Policy` section (Modify this
+  section with caution / 谨慎修改该分区; manageable via `/delegation schedule-policy`, keeping the
+  10,000-char cap and lossless compatibility with legacy 4-/5-section files and the
+  `Active Decisions & Scheduling Overrides` alias; `parseHandbookMarkdown` ignores `## ` inside
+  fenced code blocks). `handbook_update` refuses writes/deletes touching `Amended by user`
+  (including `set_full` diffs and `remove_item` omitting `section`) unless `allowUserAmended: true`
+  is passed after explicit user approval (commits tagged `user-authorized`; `/handbook` direct
+  human edits remain unrestricted). Hot/cold projection keeps `Tacit Conventions`,
+  `Active Decisions`, `Open / Suspended Questions`, `Amended by user`, `Scheduling Policy`, and
   `[P0]` items in full, and folds `Exploration Trail` (`> 1500` chars) to cold first-line summaries
   (full text preserved on disk). Optional inline tags (`[P0]`, `[user]`, `[until: YYYY-MM-DD]`) trigger
   a 1-line `[Patrol Hint]` on expired `[until: ...]` or non-empty `Amended by user` items to verify

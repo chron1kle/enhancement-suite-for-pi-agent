@@ -28,6 +28,7 @@
 - **跨任务清场**：任务结算/封板后，用 `compact_commit({ archiveTasks })` 归档已完结任务，只保留可回溯的任务卡指针，不线性携带整段历史。
 - **单内大输出**：刚落地的大工具输出或废弃试错，顺手做尾端轻摘除，用 `compact_commit({ stubToolResults: [{ tail: 1, ... }] })` 原地替换为短壳，不进 Stage 2 工具锁、保持前缀 KV-Cache。
 - **阶段切换**：切态时对照 `[Phase Status]` 的 `heavy=[...]` 索引顺手填 `phase_transition({ phase, replacements })`，裁剪已完结或走弯路的连续节点区间；纯状态切换（`Replacements: 0 interval(s)`）不算实质折叠。
+- *Worker 落点*：`phase_transition` 切态时把上一阶段只读探索与已解决旧报错栈替换为坐标 + 变更意图 + 负向防重踩备忘。
 
 ## M10 编译态开发规范
 

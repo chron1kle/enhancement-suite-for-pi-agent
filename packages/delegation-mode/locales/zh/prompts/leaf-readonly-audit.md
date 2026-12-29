@@ -15,3 +15,4 @@
   - 阶段切换时对照 `[Phase Status]` 的 `heavy=[...]` 索引顺手填 `replacements`，裁掉已完结或走弯路的连续节点区间；
   - 跨任务清场走结构化任务归档（`archiveTasks` 语义），只保留可核验的精确路径、行号与结论指针。
 - 审计输出只引用必要的 `file:line` 与客观代码事实；纯状态切换（`Replacements: 0 interval(s)`）与正文提及不得虚增折叠计数。
+- *Read-only 落点*：按子模块/审视维度边读边蒸馏，读完一模块即用 `phase_transition` 替换原始正文，不等到 200k+ 才汇总。

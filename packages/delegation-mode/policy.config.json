@@ -84,7 +84,8 @@
         "allowedChildProfiles": [
           "orchestrator",
           "worker",
-          "read-only"
+          "read-only",
+          "asking"
         ],
         "observationScope": "subtree",
         "suppressPendingIdleNotice": true,
@@ -198,6 +199,7 @@
         "silentLifecycle": true,
         "allowIdleDirectSteer": true,
         "canAdviseRoot": true,
+        "selfCompaction": false,
         "advisoryHeader": "[Steer from Daemon]",
         "allowUiNotice": true,
         "allowPolicyAction": true,
@@ -211,6 +213,28 @@
           "daemon_triggers",
           "daemon_memory_pin"
         ]
+      },
+      "asking": {
+        "id": "asking",
+        "description": "Tool-free pure Q&A profile for direct answers and source-anchored research",
+        "enabled": true,
+        "promptFile": "asking.md",
+        "readOnly": true,
+        "canSpawnChildren": false,
+        "controlPlane": false,
+        "resident": false,
+        "branchMemoryEnabled": false,
+        "branchMemoryLight": false,
+        "contextPhaseControl": false,
+        "selfCompaction": false,
+        "noTools": true,
+        "noExtensions": true,
+        "isolatedModelChain": true,
+        "allowedParents": [
+          "proxy",
+          "orchestrator"
+        ],
+        "tools": []
       }
     }
   },

@@ -227,6 +227,7 @@ export const KNOWN_DELEGATION_SUBCOMMANDS = new Set([
   "discard",
   "resident",
   "model",
+  "schedule-policy",
   "answer",
   "direct-steer",
   "freeze",
@@ -356,6 +357,12 @@ function buildTopLevelSubcommandCandidates(context: DelegationCompletionContext)
       value: "model",
       label: "model",
       description: "Open the interactive multi-session model mixer overlay",
+    },
+    {
+      key: "schedule-policy",
+      value: "schedule-policy",
+      label: "schedule-policy",
+      description: "Open the Scheduling Policy editor (default template + eligible orchestrators)",
     },
     {
       key: "unbind",
@@ -759,6 +766,11 @@ export function getDelegationArgumentCompletions(
 
     case "model": {
       // 3B: /delegation model is strictly an interactive overlay; no CLI argument completions.
+      return null;
+    }
+
+    case "schedule-policy": {
+      // M10.15: interactive overlay; no CLI argument completions.
       return null;
     }
 

@@ -41,6 +41,8 @@ export interface BackendAdapterContext {
   model?: string;
   thinkingLevel?: WorkerThinkingLevel;
   permissions: BackendPermissionIntent;
+  noTools?: boolean;
+  noExtensions?: boolean;
   env: Record<string, string>;
   onRemoteSessionId?: (conversationId: string) => void | Promise<void>;
   defaultPiCliPath?: string;
@@ -252,6 +254,7 @@ export const piRpcBackendPlugin: BackendPluginDescriptor = {
   classifyError: classifyCommonError,
   createAdapter(ctx: BackendAdapterContext): WorkerRuntimeAdapter {
     const cliPath = ctx.cliPath ?? ctx.defaultPiCliPath ?? "";
+    const useNoTools = ctx.noTools === true || ctx.permissions.effectiveTools.length === 0;
     const rpcOptions: RpcClientOptions = {
       cliPath,
       cwd: ctx.cwd,
@@ -261,8 +264,8 @@ export const piRpcBackendPlugin: BackendPluginDescriptor = {
         "--name",
         ctx.workerName,
         ...(ctx.systemPromptPath ? ["--system-prompt", ctx.systemPromptPath] : []),
-        "--tools",
-        ctx.permissions.effectiveTools.join(","),
+        ...(useNoTools ? ["--no-tools"] : ["--tools", ctx.permissions.effectiveTools.join(",")]),
+        ...(ctx.noExtensions === true ? ["--no-extensions"] : []),
         ...(ctx.thinkingLevel ? ["--thinking", ctx.thinkingLevel] : []),
         ...(ctx.sessionFile ? ["--session", ctx.sessionFile] : []),
       ],

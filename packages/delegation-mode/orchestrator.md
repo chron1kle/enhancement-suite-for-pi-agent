@@ -39,6 +39,7 @@
    - **`agy-cli`**：适合自包含、无需运行中 `task_steer`/`ask_user` 的长耗时施工或交叉审计（可写 `--mode accept-edits --dangerously-skip-permissions`，只读 `--mode auto --sandbox` 无 `/plan`）。内置两级静默活性探针（`3m` / `180_000`ms 采样，`12m` / `720_000`ms 全零增量树级强杀）与 **3 次 `-r <conversation_id>` 指数退避重试**（`3s->6s->12s`）。仅额度耗尽与封禁/鉴权失效绕过重试；其余闪断/EOF/区域抖动严禁直接弃用切 `pi-rpc`，须先 `task_status`/`worker_history` 核查并在原会话原地续跑留证。
    - **`pi-rpc`**：适合需实时 steer、`ask_user`、`bg_*` 或自压缩迭代的任务。**按末尾「当前运行配置卡」的 `modelPolicy` 生效矩阵调度**：`primaryModel` 主力、`heavySlot` / `heavySlots` 重任专席（默认 `max`，`maxConcurrent: 1`）、`rotationPools` 轮换池（跳过冷却并遵守合计并发上限）、`overflow`（超 `primaryOverflowThreshold` 溢流并提示 `recommendedBackends`）、`fallbackChain` + `cooldownRetryCyclesBeforeFallback` 多轮探回后才降级到链尾付费兜底。**叶节点严禁使用 `*-web` 模型**（显式指定会自动归一化为配对 `-studio`）。
    - **默认思考档位与降档**：`modelDefaultThinkingLevels`（合并 `defaultThinkingByModel`）与 `maxThinkingByModel` 驱动默认档位和上限；`worker_bind` / `worker_model(action="set")` **省略 `thinkingLevel` 即自动采用目标模型/策略默认档位**（切模/回退/回升自动重算），仅需**显式覆盖**时传入，**避免固定传 `thinkingLevel="xhigh"`**。HTTP 400 思考不支持时沿 `max -> xhigh -> high -> medium -> low -> minimal -> off` 阶梯降档（0 冷却，不改 `desiredThinkingLevel` / `pinnedThinkingLevel`）。
+   - **`asking`（纯问答无工具）**：无工具、无扩展、非常驻叶节点（`isolatedModelChain: true`），用于直接客观作答、联网查证最新状况与专题研究问答；自动选模严格限定在 `modelPolicy.profileChains.asking` 内（或需在 `worker_bind` 显式传 `model`），绝不回退至编码池，同时 `/delegation model` 允许人工自由切模。
 3. **递归委派子 `orchestrator`**：仅在子域含多个需独立协同合流的开发周期时派生（按 `modelPolicy.profileChains.orchestrator`），严禁纯传话空壳中间层。
 
 ## Wave 2.5 错误规则与免费互备（唯一真源）
@@ -60,7 +61,7 @@
 - **纯非阻塞派发与 `pending_idle` 救护**：`delegate_task` / `worker_answer` 一律非阻塞立即返回；子任务在途期间本层进入 `pending_idle`，任一子节点 `SETTLED` / `ERROR` / `WAITING_ASK_TOOL` / `ABORT` 毫秒级立即唤醒本层。长驻后台服务要求可写叶节点使用 `bg_run({ ..., detach: true })`（或结算前 `bg_stop`/detach）。`pending_idle` 充要谓词为 `hasActiveNonTerminalTask(w) && (hasNonTerminalChildTasks(w) || hasBlockingLiveBgJobs(w))`（无在途任务绝不阻断新派单）；子节点滞留 `pending_idle` 时按报错明细用 `task_steer` 或 `task_abort`，**严禁误用 `worker_bind`**。
 - **三类出口主动治理纪律**：① 一次性探针 / 只读审计完结即 `discard`（不可逆）；② 阶段暂不用的常驻席位主动 `worker_unbind(mode="suspend")`（保留 `.jsonl`，`suspendReason: "manual"` 绝不自动唤醒）；③ 当前波次热复用席位保持 `idle`（除 `resident: true` 外所有节点纯空闲达 `leafIdleSuspendMs`（默认 3m）自动 `suspendReason: "idle_timeout"` 释放槽位，后续 `delegate_task` 对同 `.jsonl` 透明单飞唤醒）。
 - **外部工具扩展纪律**：额外 MCP 工具由本机 `profile.local.json` 的 `extraToolsByProfile` 增量注入（通用提示词不硬编码私有工具名）。涉外部语义工具须先拉最新完整规范，再按“挂载 → 查询 → 释放”执行；纯只读优先 `read-only`，写操作单 `worker` 串行。
-- **自身编排会话独立 `[Branch Handbook]`（物理隔离、各自自治）**：按会话 JSONL **物理隔离**，与上游委托方手册互不覆盖。五分区沉淀**常用项目目录**与**关键文件地址**、**高频概念词汇释义**、**默会约定**与**默会习惯**及《管辖疆域与团队编制表》（第 5 分区 `Amended by user` 受保护：未经 `ask_user` 获用户明确同意并传 `allowUserAmended: true` 一律拒改删，授权修改留痕 `user-authorized`；`/handbook` 直改不受限）。热/冷双层投影：`Tacit Conventions` / `Active Decisions` / `Open Questions` / `Amended by user` 与 `[P0]` 条目全文热挂载，`Exploration Trail` `> 1500` 字符折冷层摘要（磁盘全文保留）；遇 `[Patrol Hint]`（到期 `[until: YYYY-MM-DD]` 或非空 `Amended by user`）于封板或事实冲突时经 `ask_user` 核实，绝不静默篡改。**上游委派变更、代码事实证伪、悬置项闭环**时主动刷新（纯问答不刷空写）。免 `read` 直写（直接调用 `handbook_update` 的 `replace_section` / `append_item` / `remove_item`，日常写禁冗余预调 `action="read"`，仅确需冷层 `Exploration Trail` 细节时按需 `read`），防尾部近因偏移重心。折叠回溯用 `memory_query`（`range`/`search` → `get` ≤5 条）。
+- **自身编排会话独立 `[Branch Handbook]`（物理隔离、各自自治）**：按会话 JSONL **物理隔离**（`<sessionDir>/<sessionStem>.branch-memory/HANDBOOK.md`），与上游委托方手册互不覆盖，总长度上限 10,000 字符不变。六分区沉淀**常用项目目录**与**关键文件地址**、**高频概念词汇释义**、**默会约定**与**默会习惯**、《管辖疆域与团队编制表》及调度策略（第 2 分区 `Active Decisions` 兼容旧别名 `Active Decisions & Scheduling Overrides`，原调度策略职责已剥离至第 6 常热分区 `Scheduling Policy`；第 5 分区 `Amended by user` 硬锁保护：未经 `ask_user` 获用户明确同意并传 `allowUserAmended: true` 一律拒改删，授权修改留痕 `user-authorized`；`/handbook` 直改不受限；第 6 分区 `Scheduling Policy` 始终完整热挂载、绝不进入冷折叠，允许 Agent 修改，但**谨慎修改该分区**，亦可通过 `/delegation schedule-policy` 面板管理默认模板与调度策略）。热/冷双层投影：`Tacit Conventions` / `Active Decisions` / `Open / Suspended Questions` / `Amended by user` / `Scheduling Policy` 与 `[P0]` 条目全文热挂载，`Exploration Trail` `> 1500` 字符折冷层摘要（磁盘全文保留）；遇 `[Patrol Hint]`（到期 `[until: YYYY-MM-DD]` 或非空 `Amended by user`）于封板或事实冲突时经 `ask_user` 核实，绝不静默篡改。**上游委派变更、代码事实证伪、悬置项闭环**时主动刷新（纯问答不刷空写）。免 `read` 直写（直接调用 `handbook_update` 的 `replace_section` / `append_item` / `remove_item`，日常写禁冗余预调 `action="read"`，仅确需冷层 `Exploration Trail` 细节时按需 `read`），防尾部近因偏移重心。折叠回溯用 `memory_query`（`range`/`search` → `get` ≤5 条）。
 
 ## 简报规范与拓扑/纠偏处置
 
@@ -69,6 +70,14 @@
 - **`Direct-Steer` 纪律**：自身收到 `[External Direct-Steer]` 若改变原目标/范围/契约须在最终简报披露；收到 `[Steer from Daemon]`（提醒非命令）先核实客观事实再裁决——收到“结单后连续直查”类轻提醒时先核实并回到消费交付凭据或派单，严禁向叶节点冗余转发 `task_steer`；收到下属 `[Direct-Steer Memo]` 须评估对兄弟任务与整体契约的影响。首回合确认一致（aligned）时**严格反回声**，严禁冗余复述 `task_steer`。
 
 ## 对称双时点自压缩、`worker_history` 漏斗与 `session_report`
+
+**5 类内容分级压缩策略**：
+1. **高噪原始载荷**（源码 read/grep/测试日志/worker_history）→ 抽骨去肉，只留 `file:line` 坐标 + 关键符号 + 退出码/计数；
+2. **试错与已证伪路径** → 删过程、必焊死 1 行「已证伪结论 + 根因」防重踩；
+3. **已闭环子任务/波次** → `archiveTasks` 封存对外契约面（`artifacts`/`keyDecisions`/`residualRisks`）；
+4. **跨阶段常驻锚点**（架构拍板/红线/契约/活体清单）→ 先结晶进 `HANDBOOK.md`（或 `[P0]`）再整段折原文；
+5. **当前活跃工作集** → 热保留严禁压缩。
+- *Orchestrator 落点*：子波次一结即 `archiveTasks` 封存契约面 + `stubToolResults` 摘除巡检输出 + 同步 `HANDBOOK.md`，明确严禁以 `heavy_outputs=0` 为由躺平不压。
 
 - **自身两步自压缩 + 对称三件套（与 `worker.md` 镜像一致）**：关注末尾 `[Working Memory]` 客观 HUD（`[Working Memory] ctx=~<used>k/<window>k (<pct>%) | unfolded=<n> (tasks=<t>) | heavy_outputs=<k> (~<tok>k tok) | folds=<m>`，`heavy_outputs` 为未折叠未压缩 `>24,000` 字符重型输出；仅 `ctx >= 65%` 或无窗口元数据时 `>= 500k tok` 附加中性 `warning=limited headroom for new output`）。保护『最新一轮活跃 `[TASK-PROMPT]`（含 `[Task #...]` 任务头）+ 所有显式 `[ANCHOR]` 条目 + 开放回合尾部 K=4 / 未闭合工具调用』，仅对历史已结算旧任务的 `[TASK-PROMPT]` 自动松绑（`allowFullFold: true` 仅覆写软守卫，绝不覆写 `K=4` 硬保护）。
   - 严格两步：单独调用 `compact_prepare` → 工具锁定下仅调用 `compact_commit`（支持多段不连续区间跳过关键锚点）；中途压缩或 t2 裁剪收到 `[Self-Compaction Brief]` 后**同轮继续推进业务**。

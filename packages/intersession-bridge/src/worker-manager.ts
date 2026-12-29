@@ -11,6 +11,12 @@ import { parseDurationMs, type AgyProcessRunner, type AgyProcessTreeProber } fro
 import { isPidAlive } from "./bg-manager.ts";
 import { formatWorkerHistorySkeleton } from "./history-format.ts";
 import {
+  deriveHandbookPath,
+  isSchedulingPolicyEligibleProfile,
+  readSchedulingPolicyFromDisk,
+  writeSchedulingPolicyToDisk,
+} from "./schedule-policy-overlay.ts";
+import {
   killDescendantProcesses,
   killProcessTreeAsync,
   sampleProcessTree,
@@ -910,6 +916,7 @@ function isLeafWebNormalizedProfile(
   profile: string | undefined,
   profilePolicy?: ProfilePolicySpec,
 ): boolean {
+  if (profilePolicy?.isolatedModelChain === true) return false;
   const key = profile?.trim().toLowerCase() ?? "";
   if (key === "worker" || key === "read-only") return true;
   if (profilePolicy) {
@@ -2243,6 +2250,8 @@ export class WorkerManager {
     backend?: string,
   ): string | undefined {
     if (!model || !isPiRpcBackendId(backend)) return model;
+    const profilePolicy = findProfilePolicy(this.topology, profile);
+    if (profilePolicy?.isolatedModelChain === true) return model;
     const rawConfig = this.getErrorHandlingConfig() as unknown as Record<string, unknown> | undefined;
     const rawPairs = rawConfig?.webToStudioPairs;
     const pairs = isRecord(rawPairs)
@@ -2307,6 +2316,8 @@ export class WorkerManager {
     if (this.modelPriority instanceof ModelPriorityManager) {
       this.modelPriority.setPauseGate(() => this.isPaused());
     }
+    // M10.15 U3-A P0-2: rehydrate persisted fallback overrides on every policy (re)apply.
+    this.applyPersistedFallbackOverrides();
     this.profileDir = policy.profileDir;
     if (
       policy.runtimeSessionsRoot !== undefined ||
@@ -2422,6 +2433,91 @@ export class WorkerManager {
 
   getModelPriority(): ModelStrategyProvider {
     return this.modelPriority;
+  }
+
+  /** M10.15 U1-C: persist a single-instance fallback order override. */
+  setWorkerFallbackOverride(workerName: string, models?: readonly string[]): void {
+    this.assertSessionWritable("setWorkerFallbackOverride");
+    const cleaned = (models ?? []).map((m) => m.trim()).filter(Boolean);
+    this.modelPriority.setWorkerFallbackOverride?.(workerName, cleaned.length ? cleaned : undefined);
+    const current = { ...(this.store.getMode().workerFallbackOverrides ?? {}) };
+    if (cleaned.length > 0) current[workerName] = cleaned;
+    else delete current[workerName];
+    this.store.setMode({
+      workerFallbackOverrides: Object.keys(current).length > 0 ? current : undefined,
+    });
+  }
+
+  getWorkerFallbackOverride(workerName: string): string[] | undefined {
+    const fromStrategy = this.modelPriority.getWorkerFallbackOverride?.(workerName);
+    if (fromStrategy && fromStrategy.length > 0) return [...fromStrategy];
+    const persisted = this.store.getMode().workerFallbackOverrides?.[workerName];
+    return persisted && persisted.length > 0 ? [...persisted] : undefined;
+  }
+
+  /** M10.15 U1-C: persist a profile-wide fallback chain override. */
+  setProfileFallbackChain(profile: string, models?: readonly string[]): void {
+    this.assertSessionWritable("setProfileFallbackChain");
+    const cleaned = (models ?? []).map((m) => m.trim()).filter(Boolean);
+    this.modelPriority.setProfileFallbackChain?.(profile, cleaned.length ? cleaned : undefined);
+    const current = { ...(this.store.getMode().profileFallbackOverrides ?? {}) };
+    if (cleaned.length > 0) current[profile] = cleaned;
+    else delete current[profile];
+    this.store.setMode({
+      profileFallbackOverrides: Object.keys(current).length > 0 ? current : undefined,
+    });
+  }
+
+  getProfileFallbackChain(profile: string): string[] | undefined {
+    const fromStrategy = this.modelPriority.getProfileFallbackChain?.(profile);
+    if (fromStrategy && fromStrategy.length > 0) return [...fromStrategy];
+    const persisted = this.store.getMode().profileFallbackOverrides?.[profile];
+    return persisted && persisted.length > 0 ? [...persisted] : undefined;
+  }
+
+  /** M10.15 U1-C: persistent Slot 0 default Scheduling Policy template. */
+  getDefaultSchedulingPolicyTemplate(): string {
+    return this.store.getMode().defaultSchedulingPolicyTemplate ?? "";
+  }
+
+  setDefaultSchedulingPolicyTemplate(text: string): void {
+    this.assertSessionWritable("setDefaultSchedulingPolicyTemplate");
+    this.store.setMode({ defaultSchedulingPolicyTemplate: text });
+  }
+
+  /** Rehydrate persisted fallback overrides into the active strategy after load/reload. */
+  applyPersistedFallbackOverrides(): void {
+    // Clear stale overrides first so cross-branch / cross-session worker entries never leak.
+    this.modelPriority.clearWorkerFallbackOverride?.();
+    this.modelPriority.clearProfileFallbackChains?.();
+    const mode = this.store.getMode();
+    for (const [workerName, models] of Object.entries(mode.workerFallbackOverrides ?? {})) {
+      this.modelPriority.setWorkerFallbackOverride?.(workerName, models);
+    }
+    for (const [profile, models] of Object.entries(mode.profileFallbackOverrides ?? {})) {
+      this.modelPriority.setProfileFallbackChain?.(profile, models);
+    }
+  }
+
+  /**
+   * M10.15 U1-C: when a newly bound orchestrator satisfies the zero-role-literal
+   * capability predicate and has no non-empty Scheduling Policy on disk, inherit
+   * the persisted default template into its HANDBOOK.md 6th section.
+   */
+  private inheritDefaultSchedulingPolicy(profile: string, sessionFile?: string): void {
+    const template = this.store.getMode().defaultSchedulingPolicyTemplate;
+    if (!template || !template.trim()) return;
+    const spec = this.topology?.profiles?.[profile];
+    if (!isSchedulingPolicyEligibleProfile(spec)) return;
+    const handbookPath = deriveHandbookPath(sessionFile);
+    if (!handbookPath) return;
+    try {
+      const existing = readSchedulingPolicyFromDisk(handbookPath);
+      if (existing.trim().length > 0) return;
+      writeSchedulingPolicyToDisk(handbookPath, template);
+    } catch {
+      // Best-effort inheritance; never fail worker_bind on template prefill.
+    }
   }
 
   setMainSession(id: string, file?: string): void {
@@ -7026,17 +7122,30 @@ export class WorkerManager {
       throw new Error(`Worker already bound: ${options.name}`);
     }
 
+    const isNoToolsProfile = profilePolicy?.noTools === true;
+    const isNoExtensionsProfile = profilePolicy?.noExtensions === true;
+    const disableSelfCompaction =
+      profilePolicy?.selfCompaction === false || isNoExtensionsProfile || isNoToolsProfile;
+    const disableBranchMemory =
+      profilePolicy?.branchMemoryEnabled === false || isNoExtensionsProfile;
     const profileTools = findProfileTools(
       profile,
       profilePolicy,
       this.profileTools,
       this.options.profileTools,
     );
-    const requestedTools = options.tools?.length
-      ? options.tools
-      : profileTools?.length
-        ? profileTools
-        : this.options.defaultTools;
+    if (isNoToolsProfile && options.tools && options.tools.length > 0) {
+      throw new Error(
+        `Profile "${profile}" enforces noTools=true and does not allow granting tools via worker_bind(tools=[${options.tools.join(", ")}]).`,
+      );
+    }
+    const requestedTools = isNoToolsProfile
+      ? []
+      : options.tools?.length
+        ? options.tools
+        : profileTools?.length
+          ? profileTools
+          : this.options.defaultTools;
     if (options.tools?.length) {
       assertLeafControlToolsAllowed(profile, options.tools, profilePolicy);
     }
@@ -7078,25 +7187,34 @@ export class WorkerManager {
     // edit/write-only hard rejection).
     const governanceSource = profileTools ?? this.allowedWorkerTools;
     const governanceTools =
-      options.tools?.length && baseAuthorized.length > 0 && plugin.primitives.bridge.selfCompaction
+      !isNoToolsProfile &&
+      !isNoExtensionsProfile &&
+      profilePolicy?.selfCompaction !== false &&
+      options.tools?.length &&
+      baseAuthorized.length > 0 &&
+      plugin.primitives.bridge.selfCompaction
         ? CONTEXT_GOVERNANCE_TOOLS.filter((tool) => governanceSource.includes(tool))
         : [];
     const effectiveRequestedTools = governanceTools.length
       ? [...requestedTools, ...governanceTools.filter((tool) => !requestedTools.includes(tool))]
       : requestedTools;
 
-    const globallyAuthorizedTools = normalizeTools(effectiveRequestedTools, [
-      ...this.allowedWorkerTools,
-      ...governanceTools,
-    ]);
-    const profileAuthorizedTools = profileTools
-      ? normalizeTools(globallyAuthorizedTools, [...profileTools, ...governanceTools])
-      : globallyAuthorizedTools;
+    const globallyAuthorizedTools = isNoToolsProfile
+      ? []
+      : normalizeTools(effectiveRequestedTools, [
+          ...this.allowedWorkerTools,
+          ...governanceTools,
+        ]);
+    const profileAuthorizedTools = isNoToolsProfile
+      ? []
+      : profileTools
+        ? normalizeTools(globallyAuthorizedTools, [...profileTools, ...governanceTools])
+        : globallyAuthorizedTools;
     // Kernel hard line: orchestrator never retains direct edit/write tools.
     const authorizedTools = isOrchestratorProfile
       ? profileAuthorizedTools.filter((tool) => tool !== "edit" && tool !== "write")
       : profileAuthorizedTools;
-    if (authorizedTools.length === 0) {
+    if (!isNoToolsProfile && authorizedTools.length === 0) {
       const effectiveAllowedDisplay = profileTools
         ? [
             ...new Set([
@@ -7122,8 +7240,8 @@ export class WorkerManager {
       profilePolicy,
       canSpawnChildren: profilePolicy?.canSpawnChildren,
     });
-    const tools = capabilityBook.effectiveWorkerTools;
-    if (tools.length === 0) {
+    const tools = isNoToolsProfile ? [] : capabilityBook.effectiveWorkerTools;
+    if (!isNoToolsProfile && tools.length === 0) {
       throw new Error(
         `No effective worker tools remain for backend "${backend}" (profile=${profile}) after capability filtering.`,
       );
@@ -7251,6 +7369,8 @@ export class WorkerManager {
       "PI_DELEGATION_ROOT_SESSION_ID",
       "PI_BRIDGE_POLICY_CONFIG",
       "PI_DELEGATION_PROFILE_DIR",
+      "PI_SELF_COMPACTION_DISABLED",
+      "PI_BRANCH_MEMORY_DISABLED",
       "PI_BRANCH_MEMORY_ENABLED",
       "PI_BRANCH_MEMORY_LIGHT_MODE",
       "PI_CONTEXT_PHASE_CONTROL",
@@ -7273,7 +7393,7 @@ export class WorkerManager {
         : undefined);
     const workerEnv: Record<string, string> = {
       PI_DELEGATION_ROLE: "worker",
-      PI_DELEGATION_WORKER_TOOLS: tools.join(","),
+      PI_DELEGATION_WORKER_TOOLS: isNoToolsProfile ? "" : tools.join(","),
       ...(frozenPolicyConfig ? { PI_BRIDGE_POLICY_CONFIG: frozenPolicyConfig } : {}),
       ...(snapshotDir ? { PI_DELEGATION_PROFILE_DIR: snapshotDir } : profileDir ? { PI_DELEGATION_PROFILE_DIR: profileDir } : {}),
       ...(ipcToken !== undefined
@@ -7292,9 +7412,17 @@ export class WorkerManager {
       ...(stwStopFile ? { [STW_STOP_FILE_ENV]: stwStopFile } : {}),
       ...(mainSession ? { PI_DELEGATION_ROOT_SESSION_ID: mainSession.id } : {}),
       // Capability flags from ProfilePolicySpec only; never trust host env or role literals.
-      ...(profilePolicy?.branchMemoryEnabled === true ? { PI_BRANCH_MEMORY_ENABLED: "1" } : { PI_BRANCH_MEMORY_ENABLED: "0" }),
-      ...(profilePolicy?.branchMemoryLight === true ? { PI_BRANCH_MEMORY_LIGHT_MODE: "1" } : { PI_BRANCH_MEMORY_LIGHT_MODE: "0" }),
-      ...(profilePolicy?.contextPhaseControl === true ? { PI_CONTEXT_PHASE_CONTROL: "1" } : {}),
+      ...(disableSelfCompaction ? { PI_SELF_COMPACTION_DISABLED: "1" } : {}),
+      ...(disableBranchMemory ? { PI_BRANCH_MEMORY_DISABLED: "1" } : {}),
+      ...(profilePolicy?.branchMemoryEnabled === true && !isNoExtensionsProfile
+        ? { PI_BRANCH_MEMORY_ENABLED: "1" }
+        : { PI_BRANCH_MEMORY_ENABLED: "0" }),
+      ...(profilePolicy?.branchMemoryLight === true && !disableBranchMemory
+        ? { PI_BRANCH_MEMORY_LIGHT_MODE: "1" }
+        : { PI_BRANCH_MEMORY_LIGHT_MODE: "0" }),
+      ...(profilePolicy?.contextPhaseControl === true && !disableBranchMemory
+        ? { PI_CONTEXT_PHASE_CONTROL: "1" }
+        : {}),
     };
     const policy = this.activePolicy;
     const extraWorkerEnv = policy?.extraWorkerEnv;
@@ -7331,6 +7459,8 @@ export class WorkerManager {
       model: parsedModel.modelPattern,
       thinkingLevel: effectiveThinking,
       permissions,
+      ...(isNoToolsProfile ? { noTools: true } : {}),
+      ...(isNoExtensionsProfile ? { noExtensions: true } : {}),
       env: workerEnv,
       defaultPiCliPath: this.options.cliPath,
       createPiClient: this.options.createClient,
@@ -7381,8 +7511,8 @@ export class WorkerManager {
         "--name",
         options.name,
         ...(systemPromptPath ? ["--system-prompt", systemPromptPath] : []),
-        "--tools",
-        tools.join(","),
+        ...(isNoToolsProfile || tools.length === 0 ? ["--no-tools"] : ["--tools", tools.join(",")]),
+        ...(isNoExtensionsProfile ? ["--no-extensions"] : []),
         ...(effectiveThinking ? ["--thinking", effectiveThinking] : []),
         ...(sessionFile ? ["--session", sessionFile] : []),
       ],
@@ -7561,43 +7691,93 @@ export class WorkerManager {
 
       if (isPiRpc) {
         const catalog = await this.ensureModelCatalog(options.name, adapter);
-        if (
-          !parsedModel.modelPattern &&
-          !pinnedModel &&
-          plugin.primitives.model.switchModelMode === "hot" &&
-          catalog &&
-          adapter.setModel
-        ) {
-          try {
-            const selection = this.modelPriority.selectDefaultModel(catalog, profile, backend, this.collectActiveModelCounts());
+        const isIsolatedModelChain = profilePolicy?.isolatedModelChain === true;
+        if (!parsedModel.modelPattern && !pinnedModel) {
+          if (isIsolatedModelChain) {
+            let selection: ReturnType<ModelStrategyProvider["selectDefaultModel"]>;
+            try {
+              selection = this.modelPriority.selectDefaultModel(
+                catalog,
+                profile,
+                backend,
+                this.collectActiveModelCounts(),
+              );
+            } catch (error) {
+              const detail = error instanceof Error ? error.message : String(error);
+              throw new Error(
+                `Isolated model chain profile "${profile}" failed to select a default model: ${detail}. Configure profileChains.${profile} or pass an explicit model in worker_bind.`,
+              );
+            }
             const selectedModel = this.normalizeExplicitModelForProfile(
-              selection.model,
+              selection?.model,
               profile,
               backend,
             );
-            if (selectedModel) {
-              preferredModel = this.normalizeExplicitModelForProfile(
-                selection.preferredModel,
+            if (!selectedModel) {
+              throw new Error(
+                `Isolated model chain profile "${profile}" has no usable default model configured. Configure profileChains.${profile} or pass an explicit model in worker_bind.`,
+              );
+            }
+            if (plugin.primitives.model.switchModelMode !== "hot" || !adapter.setModel) {
+              throw new Error(
+                `Isolated model chain profile "${profile}" cannot apply selected model "${selectedModel}" on backend "${backend}" (hot setModel unavailable).`,
+              );
+            }
+            preferredModel = this.normalizeExplicitModelForProfile(
+              selection.preferredModel,
+              profile,
+              backend,
+            );
+            fallbackFrom = selection.fallbackFrom;
+            pinnedModel = false;
+            if (!activeModel || activeModel.toLowerCase() !== selectedModel.toLowerCase()) {
+              const slashIdx = selectedModel.indexOf("/");
+              const provider = slashIdx > 0 ? selectedModel.slice(0, slashIdx) : "";
+              const modelId = slashIdx > 0 ? selectedModel.slice(slashIdx + 1) : selectedModel;
+              const applied = await adapter.setModel(provider, modelId);
+              activeModel =
+                applied?.provider && applied?.id
+                  ? `${applied.provider}/${applied.id}`
+                  : selectedModel;
+              rpcState = await adapter.getState();
+              activeModel = formatRpcModel(rpcState.model) ?? activeModel;
+            }
+          } else if (
+            plugin.primitives.model.switchModelMode === "hot" &&
+            catalog &&
+            adapter.setModel
+          ) {
+            try {
+              const selection = this.modelPriority.selectDefaultModel(catalog, profile, backend, this.collectActiveModelCounts());
+              const selectedModel = this.normalizeExplicitModelForProfile(
+                selection.model,
                 profile,
                 backend,
               );
-              fallbackFrom = selection.fallbackFrom;
-              pinnedModel = false;
-              if (!activeModel || activeModel.toLowerCase() !== selectedModel.toLowerCase()) {
-                const slashIdx = selectedModel.indexOf("/");
-                const provider = slashIdx > 0 ? selectedModel.slice(0, slashIdx) : "";
-                const modelId = slashIdx > 0 ? selectedModel.slice(slashIdx + 1) : selectedModel;
-                const applied = await adapter.setModel(provider, modelId);
-                activeModel =
-                  applied?.provider && applied?.id
-                    ? `${applied.provider}/${applied.id}`
-                    : selectedModel;
-                rpcState = await adapter.getState();
-                activeModel = formatRpcModel(rpcState.model) ?? activeModel;
+              if (selectedModel) {
+                preferredModel = this.normalizeExplicitModelForProfile(
+                  selection.preferredModel,
+                  profile,
+                  backend,
+                );
+                fallbackFrom = selection.fallbackFrom;
+                pinnedModel = false;
+                if (!activeModel || activeModel.toLowerCase() !== selectedModel.toLowerCase()) {
+                  const slashIdx = selectedModel.indexOf("/");
+                  const provider = slashIdx > 0 ? selectedModel.slice(0, slashIdx) : "";
+                  const modelId = slashIdx > 0 ? selectedModel.slice(slashIdx + 1) : selectedModel;
+                  const applied = await adapter.setModel(provider, modelId);
+                  activeModel =
+                    applied?.provider && applied?.id
+                      ? `${applied.provider}/${applied.id}`
+                      : selectedModel;
+                  rpcState = await adapter.getState();
+                  activeModel = formatRpcModel(rpcState.model) ?? activeModel;
+                }
               }
+            } catch {
+              // Best-effort default priority selection; keep adapter default if switch fails.
             }
-          } catch {
-            // Best-effort default priority selection; keep adapter default if switch fails.
           }
         }
 
@@ -7682,6 +7862,7 @@ export class WorkerManager {
         ...(fallbackFrom ? { fallbackFrom } : {}),
         sessionFile: ready?.sessionFile,
       });
+      this.inheritDefaultSchedulingPolicy(profile, ready?.sessionFile ?? sessionFile);
       return ready ?? binding;
     } catch (error) {
       const errText = error instanceof Error ? error.message : String(error);
@@ -8508,12 +8689,17 @@ export class WorkerManager {
       const normFallbackFrom = this.normalizeModel(binding.fallbackFrom);
       // An explicit pin:false clears a previously pinned model, even with no model change.
       if (request.pin === false) return { patch: { pinnedModel: false }, cooldownTriggered: false };
-      if (!parsed.modelPattern) return { patch: {}, cooldownTriggered: false };
-      if (request.pin === true) {
+      // M10.15 U3-A P0-1: pin:true must be honored even when no modelPattern is supplied
+      // (e.g. Alt+P on the mixer), and only pi-rpc backends participate in pin recovery.
+      if (request.pin === true && isPiRpc) {
         return {
           patch: { pinnedModel: true, fallbackFrom: undefined },
           cooldownTriggered: false,
         };
+      }
+      if (!parsed.modelPattern) return { patch: {}, cooldownTriggered: false };
+      if (request.pin === true) {
+        return { patch: {}, cooldownTriggered: false };
       }
       if (!isPiRpc) {
         // Non-pi-rpc backends (such as agy-cli) do not participate in Pi model cooldown chains.
@@ -8538,6 +8724,7 @@ export class WorkerManager {
           profile: binding.profile,
           catalog: this.modelCatalogByWorker.get(name),
           backend: binding.backend,
+          workerName: name,
         },
       );
       if (manual.triggered) {
@@ -10580,6 +10767,7 @@ export class WorkerManager {
             profile: binding.profile,
             catalog: this.modelCatalogByWorker.get(target),
             backend: binding.backend,
+            workerName: target,
           },
         );
       }
@@ -11515,6 +11703,7 @@ export class WorkerManager {
             profile: binding.profile,
             catalog: this.modelCatalogByWorker.get(workerName),
             backend: binding.backend,
+            workerName,
           },
         )
       : undefined;
@@ -12331,6 +12520,7 @@ export class WorkerManager {
         rule,
         model: binding.model,
         profile: binding.profile,
+        workerName: binding.name,
         backend: binding.backend,
         catalog: this.modelCatalogByWorker.get(binding.name) ??
           (activeTaskId ? this.modelCatalogByWorker.get(binding.name) : undefined),
@@ -12408,6 +12598,7 @@ export class WorkerManager {
           profile: binding!.profile,
           catalog: this.modelCatalogByWorker.get(workerName),
           backend: binding!.backend,
+          workerName,
         })
       : { triggered: false };
     const currentModel = binding?.model;
@@ -13335,6 +13526,7 @@ export class WorkerManager {
         profile: binding.profile,
         catalog: this.modelCatalogByWorker.get(workerName),
         backend: binding.backend,
+        workerName,
       });
     }
     const delayMs =

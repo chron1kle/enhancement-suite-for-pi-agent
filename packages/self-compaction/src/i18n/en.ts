@@ -31,6 +31,16 @@ export const en: SelfCompactionMessages = {
   outlineRegularItem:
     "- Immediately after `compact_commit` returns `[Self-Compaction Brief]`, continue executing your original task in the same turn (do not stop to report compaction alone).",
   workingMemoryWarning: "warning=limited headroom for new output",
+  workingMemoryHighWaterZeroHeavy:
+    "note=many medium history entries (heavy_outputs=0); prefer=archiveTasks on completed subwaves or interval-wide folding/replacement, not single-heavy-output search",
+  phaseStatusHighWaterZeroHeavy:
+    "note=high water with heavy_outputs=0 (many medium entries); prefer=archiveTasks on completed subwaves or interval-wide replacements",
+  phaseBacklogPureHighHint: (ctxK) =>
+    `high context (~${ctxK}k) with heavy_outputs=0: many medium-sized history entries accumulated rather than one oversized output; prefer archiveTasks on completed subwaves or interval-wide replacements via phase_transition instead of hunting a single heavy output`,
+  summarySoftStructure:
+    "Soft structure (no hard gate): ① file:line or command coordinate ② hard facts & key decisions ③ falsified paths & root cause ④ open items / residual risks; avoid vague 'done/investigated' prose.",
+  archiveTasksSoftStructure:
+    "Four-element soft structure (no hard gate): ① artifacts = file:line/command coordinates ② keyDecisions = hard facts & key decisions ③ falsified paths & root cause ④ residualRisks = open items / residual risks; avoid vague 'done/investigated' prose.",
   receiptHousekeepingFastPath:
     "- Next: Settlement housekeeping preparation complete. Tools were never locked by Stage 2; quietly end this turn and return to idle now. Do NOT continue old business actions or repeat status reports.",
   receiptHousekeepingArmed:
@@ -50,6 +60,18 @@ export const en: SelfCompactionMessages = {
   statusFoldedRanges: "- Folded ranges:",
   statusEstimatedTotalSaved: (saved, before, after) =>
     `- Estimated total tokens saved: ~${saved} tok (~${before} -> ~${after} tok)`,
+  breakdownHeader: "- Breakdown:",
+  breakdownSourceUsage: "usage",
+  breakdownSourceEst: "est.",
+  breakdownCalibratedNote: (deltaTokens) => `calibrated +~${deltaTokens} tok into System + Tools`,
+  breakdownSegmentSystemTools: "System + Tools",
+  breakdownSegmentFolded: "Folded / Compacted",
+  breakdownSegmentSelectedOrHeavy: "Selected / Heavy Range",
+  breakdownSegmentSelected: "Selected Range",
+  breakdownSegmentNormalHistory: "Normal History",
+  breakdownSegmentActiveTail: "Active Tail (Protected)",
+  unfoldConfirmed: (count, batchIds) =>
+    `Unfolded ${count} self-compaction batch(es): ${batchIds.join(", ")}. Original messages restored in context projection.`,
   helpText: [
     "Self-Compaction (/self-compact)",
     "Inspect or undo selective self-compaction folds recorded on the current branch.",

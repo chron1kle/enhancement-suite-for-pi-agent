@@ -415,6 +415,12 @@ export interface DelegationModeState {
   cleanShutdown?: boolean;
   /** Names of online workers immediately before a same-PID /reload. */
   onlineBeforeReload?: string[];
+  /** M10.15: persistent default Scheduling Policy template (Slot 0). */
+  defaultSchedulingPolicyTemplate?: string;
+  /** M10.15: per-worker fallback order overrides (single-instance). */
+  workerFallbackOverrides?: Record<string, string[]>;
+  /** M10.15: per-profile fallback chain overrides. */
+  profileFallbackOverrides?: Record<string, string[]>;
 }
 
 export interface DelegationLiveWorkerTelemetry {

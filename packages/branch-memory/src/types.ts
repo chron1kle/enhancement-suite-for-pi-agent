@@ -1,17 +1,22 @@
 export const MAX_HANDBOOK_CHARS = 10_000;
 export const EXPLORATION_TRAIL_COLD_THRESHOLD = 1_500;
+export const ACTIVE_DECISIONS_SECTION = "Active Decisions" as const;
+export const LEGACY_ACTIVE_DECISIONS_SECTION = "Active Decisions & Scheduling Overrides" as const;
 export const EXPLORATION_TRAIL_SECTION = "Exploration Trail" as const;
 export const USER_AMENDED_SECTION = "Amended by user" as const;
+export const SCHEDULING_POLICY_SECTION = "Scheduling Policy" as const;
 
 export const HANDBOOK_SECTIONS = [
   "Tacit Conventions",
-  "Active Decisions & Scheduling Overrides",
+  ACTIVE_DECISIONS_SECTION,
   EXPLORATION_TRAIL_SECTION,
   "Open / Suspended Questions",
   USER_AMENDED_SECTION,
+  SCHEDULING_POLICY_SECTION,
 ] as const;
 
 export type HandbookSection = (typeof HANDBOOK_SECTIONS)[number];
+export type HandbookSectionInput = HandbookSection | typeof LEGACY_ACTIVE_DECISIONS_SECTION;
 
 export type SummaryStatus = "pending" | "complete" | "skipped";
 

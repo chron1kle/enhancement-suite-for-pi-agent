@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 440" width="920" height="440" role="img" aria-labelledby="t d" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">
+  <title id="t">Selective Middle-Span Compaction in Enhanced Tree</title>
+  <desc id="d">Static illustration of /enhanced-tree selective middle-span compaction, closed token accounting before and after compaction, Compacted Context Block card, Prefix KV-Cache preservation, and deferred Pending prune convergence.</desc>
+  <rect x="8" y="8" width="904" height="424" rx="12" fill="#0d1117" stroke="#30363d" stroke-width="1.5"/>
+  <path d="M8 40 H912" stroke="#30363d" stroke-width="1"/>
+  <text x="22" y="28" font-size="12" fill="#8b949e">/enhanced-tree · Selective Middle-Span Compaction</text>
+  <text x="788" y="28" font-size="11" fill="#8b949e">Ctrl+Alt+T tree</text>
+
+  <rect x="22" y="52" width="430" height="364" rx="8" fill="#0b0f14" stroke="#30363d" stroke-width="1"/>
+  <text x="36" y="74" font-size="11" fill="#58a6ff">SESSION TREE · SELECT SPANS TO COMPACT</text>
+  <path d="M22 84 H452" stroke="#21262d" stroke-width="1"/>
+
+  <rect x="34" y="96" width="406" height="58" rx="6" fill="#111d2c" stroke="#58a6ff" stroke-width="1"/>
+  <text x="46" y="116" font-size="11" fill="#58a6ff">[ ] Turns 1..7 · Prefix anchor</text>
+  <text x="376" y="116" font-size="11" fill="#58a6ff">24k tok</text>
+  <text x="46" y="138" font-size="10" fill="#8b949e">Pinned prefix · 100% KV-cache hit</text>
+
+  <rect x="34" y="164" width="406" height="58" rx="6" fill="#241c11" stroke="#d29922" stroke-width="1"/>
+  <text x="46" y="184" font-size="11" fill="#d29922">[x] Turns 8..24 · Debug detour</text>
+  <text x="376" y="184" font-size="11" fill="#d29922">96k tok</text>
+  <text x="46" y="206" font-size="10" fill="#8b949e">Selected · raw logs &amp; failed attempts</text>
+
+  <rect x="34" y="232" width="406" height="58" rx="6" fill="#241c11" stroke="#d29922" stroke-width="1"/>
+  <text x="46" y="252" font-size="11" fill="#d29922">[x] Turns 25..30 · Dead-end trace</text>
+  <text x="376" y="252" font-size="11" fill="#d29922">20k tok</text>
+  <text x="46" y="274" font-size="10" fill="#8b949e">Selected · superseded search dumps</text>
+
+  <rect x="34" y="300" width="406" height="58" rx="6" fill="#102117" stroke="#3fb950" stroke-width="1"/>
+  <text x="46" y="320" font-size="11" fill="#3fb950">[ ] Turns 31..38 · Active working set</text>
+  <text x="376" y="320" font-size="11" fill="#3fb950">44k tok</text>
+  <text x="46" y="342" font-size="10" fill="#8b949e">Hot-retained · current edits &amp; tests</text>
+
+  <text x="36" y="392" font-size="10" fill="#6e7681">Tab/Shift+M mark range · Shift+C compact · Esc cancel</text>
+
+  <rect x="470" y="52" width="428" height="364" rx="8" fill="#0b0f14" stroke="#30363d" stroke-width="1"/>
+  <text x="484" y="74" font-size="11" fill="#58a6ff">CONTEXT WATERLINE · BEFORE vs AFTER</text>
+  <text x="772" y="74" font-size="10" fill="#8b949e">scale: 0..200k</text>
+  <path d="M470 84 H898" stroke="#21262d" stroke-width="1"/>
+
+  <text x="484" y="106" font-size="11" fill="#e6edf3">Before: 184k / 1000k (18.4%)</text>
+  <text x="736" y="106" font-size="10" fill="#8b949e">24k + 96k + 20k + 44k</text>
+  <rect x="484" y="116" width="400" height="14" rx="4" fill="#21262d"/>
+  <rect x="484" y="116" width="48" height="14" rx="4" fill="#58a6ff"/>
+  <rect x="532" y="116" width="192" height="14" fill="#d29922"/>
+  <rect x="724" y="116" width="40" height="14" fill="#f85149"/>
+  <rect x="764" y="116" width="88" height="14" rx="3" fill="#3fb950"/>
+
+  <text x="484" y="154" font-size="11" fill="#3fb950">After (est.): 72k / 1000k [-61%]</text>
+  <text x="780" y="154" font-size="10" fill="#8b949e">24k + 4k + 44k</text>
+  <rect x="484" y="164" width="400" height="14" rx="4" fill="#21262d"/>
+  <rect x="484" y="164" width="48" height="14" rx="4" fill="#58a6ff"/>
+  <rect x="532" y="164" width="8" height="14" fill="#bc8cff"/>
+  <rect x="540" y="164" width="88" height="14" rx="3" fill="#3fb950"/>
+
+  <rect x="484" y="196" width="400" height="78" rx="6" fill="#181524" stroke="#bc8cff" stroke-width="1"/>
+  <text x="496" y="216" font-size="11" fill="#bc8cff">[Compacted Context Block] · 4k tok</text>
+  <text x="496" y="236" font-size="10" fill="#e6edf3">Replaces Turns 8..30 (116k -&gt; 4k tok)</text>
+  <text x="496" y="256" font-size="10" fill="#8b949e">Key facts + pointers: int-0008..int-0030</text>
+
+  <rect x="484" y="286" width="400" height="46" rx="6" fill="#111d2c" stroke="#388bfd" stroke-width="1"/>
+  <text x="496" y="306" font-size="11" fill="#58a6ff">Prefix KV-Cache Preserved</text>
+  <text x="496" y="322" font-size="10" fill="#8b949e">Turns 1..7 untouched · zero prefix bust</text>
+
+  <rect x="484" y="344" width="400" height="58" rx="6" fill="#221b10" stroke="#d29922" stroke-width="1"/>
+  <text x="496" y="364" font-size="11" fill="#d29922">Pending prune: 1 (deferred)</text>
+  <text x="496" y="381" font-size="10" fill="#e6edf3">deferred until sub-agents settle</text>
+  <text x="496" y="395" font-size="10" fill="#8b949e">auto physical prune at all-idle + 2s</text>
+</svg>

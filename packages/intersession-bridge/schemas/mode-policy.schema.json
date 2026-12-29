@@ -102,7 +102,11 @@
         "allowPolicyAction": { "type": "boolean" },
         "branchMemoryEnabled": { "type": "boolean" },
         "branchMemoryLight": { "type": "boolean" },
-        "contextPhaseControl": { "type": "boolean" }
+        "contextPhaseControl": { "type": "boolean" },
+        "noTools": { "type": "boolean" },
+        "noExtensions": { "type": "boolean" },
+        "selfCompaction": { "type": "boolean" },
+        "isolatedModelChain": { "type": "boolean" }
       }
     },
     "TopologyPolicySpec": {

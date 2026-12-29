@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 440" width="920" height="440" role="img" aria-labelledby="t d" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">
+  <title id="t">Model Mixer Overlay in a dark terminal window</title>
+  <desc id="d">Static illustration of /delegation model overlay showing session tabs, instant type-to-filter box, neutral placeholder models with priority, pin, cooldown, thinking level, in-use count, and Alt+T, Alt+P, Alt+R, Enter, Esc shortcuts.</desc>
+  <rect x="8" y="8" width="904" height="424" rx="12" fill="#0d1117" stroke="#30363d" stroke-width="1.5"/>
+  <path d="M8 40 H912" stroke="#30363d" stroke-width="1"/>
+  <text x="22" y="28" font-size="12" fill="#8b949e">/delegation model · Model Mixer Overlay</text>
+  <text x="720" y="28" font-size="11" fill="#8b949e">Tab / Shift+Tab switch</text>
+
+  <rect x="22" y="52" width="876" height="34" rx="6" fill="#161b22" stroke="#30363d" stroke-width="1"/>
+  <text x="36" y="73" font-size="11" fill="#8b949e">proxy</text>
+  <text x="106" y="73" font-size="11" fill="#8b949e">orchestrator</text>
+  <rect x="212" y="57" width="108" height="24" rx="5" fill="#1f6feb" stroke="#58a6ff" stroke-width="1"/>
+  <text x="230" y="73" font-size="11" fill="#ffffff">[builder]</text>
+  <text x="344" y="73" font-size="11" fill="#8b949e">reviewer</text>
+  <text x="430" y="73" font-size="11" fill="#8b949e">researcher</text>
+  <text x="698" y="73" font-size="11" fill="#3fb950">active: builder · pinned</text>
+
+  <rect x="22" y="98" width="876" height="34" rx="6" fill="#0b0f14" stroke="#58a6ff" stroke-width="1"/>
+  <text x="36" y="119" font-size="12" fill="#58a6ff">Filter:</text>
+  <text x="98" y="119" font-size="12" fill="#6e7681">(type to filter)</text>
+  <text x="720" y="119" font-size="11" fill="#8b949e">4 models available</text>
+
+  <rect x="22" y="144" width="876" height="222" rx="8" fill="#0b0f14" stroke="#30363d" stroke-width="1"/>
+  <text x="38" y="166" font-size="10" fill="#6e7681">PRI</text>
+  <text x="90" y="166" font-size="10" fill="#6e7681">MODEL</text>
+  <text x="360" y="166" font-size="10" fill="#6e7681">THINKING</text>
+  <text x="520" y="166" font-size="10" fill="#6e7681">STATE / FLAGS</text>
+  <text x="770" y="166" font-size="10" fill="#6e7681">USAGE</text>
+  <path d="M22 176 H898" stroke="#21262d" stroke-width="1"/>
+
+  <rect x="30" y="184" width="860" height="38" rx="6" fill="#162231" stroke="#388bfd" stroke-width="1"/>
+  <text x="38" y="207" font-size="12" fill="#58a6ff">#1</text>
+  <text x="90" y="207" font-size="12" fill="#e6edf3">&gt; acme/coder-fast</text>
+  <text x="360" y="207" font-size="11" fill="#bc8cff">think: high</text>
+  <text x="520" y="207" font-size="11" fill="#3fb950">[PIN] ready</text>
+  <text x="770" y="207" font-size="11" fill="#58a6ff">[in-use: 1]</text>
+
+  <text x="38" y="248" font-size="12" fill="#8b949e">#2</text>
+  <text x="90" y="248" font-size="12" fill="#e6edf3">  acme/reasoner-pro</text>
+  <text x="360" y="248" font-size="11" fill="#8b949e">think: medium</text>
+  <text x="520" y="248" font-size="11" fill="#d29922">cd:45s (cooldown)</text>
+  <text x="770" y="248" font-size="11" fill="#6e7681">[in-use: 0]</text>
+
+  <text x="38" y="288" font-size="12" fill="#8b949e">#3</text>
+  <text x="90" y="288" font-size="12" fill="#e6edf3">  cloud/reviewer-xl</text>
+  <text x="360" y="288" font-size="11" fill="#bc8cff">think: high</text>
+  <text x="520" y="288" font-size="11" fill="#3fb950">ready</text>
+  <text x="770" y="288" font-size="11" fill="#6e7681">[in-use: 0]</text>
+
+  <text x="38" y="328" font-size="12" fill="#8b949e">#4</text>
+  <text x="90" y="328" font-size="12" fill="#8b949e">  local/dev-small</text>
+  <text x="360" y="328" font-size="11" fill="#6e7681">think: off</text>
+  <text x="520" y="328" font-size="11" fill="#8b949e">ready · local</text>
+  <text x="770" y="328" font-size="11" fill="#6e7681">[in-use: 0]</text>
+
+  <text x="38" y="356" font-size="10" fill="#6e7681">Hot-switch applies immediately; status=error auto-runs interrupt+recover</text>
+
+  <rect x="22" y="380" width="876" height="36" rx="8" fill="#161b22" stroke="#30363d" stroke-width="1"/>
+  <text x="36" y="402" font-size="11" fill="#e6edf3">Alt+T Thinking</text>
+  <text x="142" y="402" font-size="11" fill="#6e7681">·</text>
+  <text x="158" y="402" font-size="11" fill="#e6edf3">Alt+P Pin</text>
+  <text x="230" y="402" font-size="11" fill="#6e7681">·</text>
+  <text x="246" y="402" font-size="11" fill="#e6edf3">Alt+R Force-Switch &amp; Recover</text>
+  <text x="464" y="402" font-size="11" fill="#6e7681">·</text>
+  <text x="480" y="402" font-size="11" fill="#3fb950">Enter Apply</text>
+  <text x="568" y="402" font-size="11" fill="#6e7681">·</text>
+  <text x="584" y="402" font-size="11" fill="#8b949e">Esc Close</text>
+  <text x="760" y="402" font-size="11" fill="#58a6ff">Shift+Alt+M toggle</text>
+</svg>

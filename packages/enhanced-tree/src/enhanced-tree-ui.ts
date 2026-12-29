@@ -24,7 +24,18 @@ import {
   type Focusable,
   type Keybinding,
 } from "@earendil-works/pi-tui";
-import { resolveSnappedRange } from "./range-compaction.ts";
+import {
+  allocateBreakdownBarCells,
+  buildRangeCompressionProjection,
+  CONTEXT_BREAKDOWN_GLYPHS,
+  resolveBreakdownBarCells,
+  resolveContextBreakdownSnapshot,
+  resolveSnappedRange,
+  SELF_COMPACTION_SPI_SYMBOL,
+  type ContextBreakdownSegmentKey,
+  type ContextBreakdownSnapshot,
+} from "./range-compaction.ts";
+import { getMessages, type BuildLocale } from "./i18n/index.ts";
 import type { PseudoCompactMarkers } from "./pseudo-compact.ts";
 import type {
   EnhancedTreeAction,
@@ -332,6 +343,39 @@ export function resolveEffectiveNavigationTarget(
   }
 }
 
+const SEGMENT_THEME_COLOR: Readonly<
+  Record<ContextBreakdownSegmentKey, "accent" | "borderAccent" | "warning" | "muted" | "success">
+> = {
+  system_tools: "accent",
+  folded: "borderAccent",
+  selected_or_heavy: "warning",
+  normal_history: "muted",
+  active_tail: "success",
+};
+
+function renderColoredBreakdownBar(
+  snapshot: ContextBreakdownSnapshot,
+  barCells: number,
+  theme: Theme,
+  highlightSelection = false,
+): string {
+  const width = Math.max(0, Math.floor(barCells));
+  if (width === 0) return "";
+  if (snapshot.totalTokens <= 0) return theme.fg("dim", "░".repeat(width));
+
+  const counts = allocateBreakdownBarCells(snapshot.segments, width);
+  let out = "";
+  for (let i = 0; i < snapshot.segments.length; i++) {
+    const seg = snapshot.segments[i]!;
+    const count = counts[i] ?? 0;
+    if (count <= 0) continue;
+    const chunk = CONTEXT_BREAKDOWN_GLYPHS[seg.key].repeat(count);
+    const colored = theme.fg(SEGMENT_THEME_COLOR[seg.key], chunk);
+    out += highlightSelection && seg.key === "selected_or_heavy" ? theme.bold(colored) : colored;
+  }
+  return out;
+}
+
 export class EnhancedTreeList implements Component {
   private readonly treeRoots: SessionTreeNode[];
   private flatNodes: FlatNode[] = [];
@@ -361,6 +405,8 @@ export class EnhancedTreeList implements Component {
   private filterVersion = 0;
   private readonly rangeResolutionCache = new Map<string, SnappedRangeResolution>();
   private readonly pseudoCompactMarkers: PseudoCompactMarkers;
+  private readonly contextWindow?: number;
+  private readonly locale?: BuildLocale;
   private rangeCacheHits = 0;
   private rangeCacheMisses = 0;
 
@@ -378,6 +424,8 @@ export class EnhancedTreeList implements Component {
     initialSelectedId?: string,
     initialFilterMode?: FilterMode,
     pseudoCompactMarkers?: PseudoCompactMarkers,
+    contextWindow?: number,
+    locale?: BuildLocale,
   ) {
     this.treeRoots = tree;
     this.currentLeafId = currentLeafId;
@@ -390,6 +438,8 @@ export class EnhancedTreeList implements Component {
       startIds: new Set(),
       endIds: new Set(),
     };
+    this.contextWindow = contextWindow;
+    this.locale = locale;
     this.flatNodes = this.flattenTree(tree);
     this.buildActivePath();
     this.applyFilter();
@@ -933,6 +983,37 @@ export class EnhancedTreeList implements Component {
     return labels;
   }
 
+  renderContextOverview(width: number): string[] {
+    if (width <= 0) return [];
+    const theme = this.theme;
+    const msg = getMessages(this.locale);
+    // Weakly probe globalThis[Symbol.for("pi.selfCompaction.spi.v1")] via range-compaction helper.
+    void SELF_COMPACTION_SPI_SYMBOL;
+    const snapshot = resolveContextBreakdownSnapshot(this.activeBranchEntries, {
+      contextWindow: this.contextWindow,
+      locale: this.locale,
+    });
+    const sourceTag = snapshot.usedProviderUsage ? msg.breakdownSourceUsage : msg.breakdownSourceEst;
+    const totalStr = formatCompactTokens(snapshot.totalTokens);
+    const windowStr =
+      snapshot.contextWindow !== null && snapshot.percent !== null
+        ? `${totalStr}/${formatCompactTokens(snapshot.contextWindow)} (${snapshot.percent.toFixed(0)}% ${sourceTag})`
+        : `${totalStr} ${sourceTag}`;
+    const calSuffix =
+      (snapshot.calibrationDeltaTokens ?? 0) > 0
+        ? ` · ${msg.breakdownCalibratedSuffix(formatCompactTokens(snapshot.calibrationDeltaTokens!))}`
+        : "";
+    const barCells = resolveBreakdownBarCells(width);
+    const barPart =
+      barCells > 0 ? `[${renderColoredBreakdownBar(snapshot, barCells, theme)}] ` : "";
+    const mainLine = `  ${theme.fg("muted", `${msg.breakdownLabel}:`)} ${barPart}${windowStr}${calSuffix}`;
+    const lines = [truncateToWidth(mainLine, width)];
+    if (width >= 60) {
+      lines.push(truncateToWidth(`  ${theme.fg("dim", msg.breakdownLegend)}`, width));
+    }
+    return lines;
+  }
+
   render(width: number): string[] {
     const lines: string[] = [];
     const theme = this.theme;
@@ -960,6 +1041,45 @@ export class EnhancedTreeList implements Component {
         lines.push(truncateToWidth(banner, width));
         if (rangeResolution.notice) {
           lines.push(truncateToWidth(`  ${theme.fg("warning", rangeResolution.notice)}`, width));
+        }
+        const msg = getMessages(this.locale);
+        const projection = buildRangeCompressionProjection(
+          this.activeBranchEntries,
+          rangeResolution,
+          { contextWindow: this.contextWindow, locale: this.locale },
+        );
+        const barCells = resolveBreakdownBarCells(width);
+        const sourceTag = projection.before.usedProviderUsage
+          ? msg.breakdownSourceUsage
+          : msg.breakdownSourceEst;
+        const beforeBar =
+          barCells > 0
+            ? `[${renderColoredBreakdownBar(projection.before, barCells, theme, true)}] `
+            : "";
+        const afterBar =
+          barCells > 0
+            ? `[${renderColoredBreakdownBar(projection.after, barCells, theme, false)}] `
+            : "";
+        const beforeTotal = formatCompactTokens(projection.before.totalTokens);
+        const afterTotal = formatCompactTokens(projection.after.totalTokens);
+        const beforeLine =
+          `  ${theme.fg("muted", `${msg.breakdownBeforeLabel}:`)} ${beforeBar}` +
+          `${beforeTotal} (${sourceTag})`;
+        const savedStr = formatCompactTokens(projection.savedTokens);
+        const summaryStr = formatCompactTokens(projection.estimatedSummaryTokens);
+        const deltaPctStr = projection.deltaPct.toFixed(1);
+        const afterLine =
+          `  ${theme.fg("muted", `${msg.breakdownAfterEstLabel}:`)} ${afterBar}` +
+          `${afterTotal} · ${msg.rangeProjectionSummary(savedStr, deltaPctStr, summaryStr)}`;
+        lines.push(truncateToWidth(beforeLine, width));
+        lines.push(truncateToWidth(afterLine, width));
+        if (projection.limitedBenefit) {
+          lines.push(
+            truncateToWidth(
+              `  ${theme.fg("warning", msg.rangeLimitedBenefit(formatCompactTokens(projection.rangeTokens)))}`,
+              width,
+            ),
+          );
         }
       } else {
         const banner =
@@ -1743,6 +1863,14 @@ class LabelInput implements Component, Focusable {
   }
 }
 
+class ContextOverviewLine implements Component {
+  constructor(private readonly treeList: EnhancedTreeList) {}
+  invalidate(): void {}
+  render(width: number): string[] {
+    return this.treeList.renderContextOverview(width);
+  }
+}
+
 export class EnhancedTreeSelectorComponent extends Container implements Focusable {
   private readonly treeList: EnhancedTreeList;
   private readonly searchLine: SearchLine;
@@ -1775,6 +1903,8 @@ export class EnhancedTreeSelectorComponent extends Container implements Focusabl
     initialSelectedId?: string,
     initialFilterMode?: FilterMode,
     pseudoCompactMarkers?: PseudoCompactMarkers,
+    contextWindow?: number,
+    locale?: BuildLocale,
   ) {
     super();
     const maxVisibleLines = Math.max(5, Math.floor(terminalHeight / 2));
@@ -1790,6 +1920,8 @@ export class EnhancedTreeSelectorComponent extends Container implements Focusabl
       initialSelectedId,
       initialFilterMode,
       pseudoCompactMarkers,
+      contextWindow,
+      locale,
     );
     this.treeList.onAction = onAction;
     this.treeList.onCopy = (text) => this.onCopy?.(text);
@@ -1805,6 +1937,7 @@ export class EnhancedTreeSelectorComponent extends Container implements Focusabl
     this.addChild(new Text(theme.bold("  Enhanced Session Tree"), 1, 0));
     this.addChild(new EnhancedTreeHelp(theme, keybindings));
     this.addChild(this.searchLine);
+    this.addChild(new ContextOverviewLine(this.treeList));
     this.addChild(new DynamicBorder(borderColor));
     this.addChild(new Spacer(1));
     this.addChild(this.treeContainer);

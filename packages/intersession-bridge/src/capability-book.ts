@@ -180,6 +180,9 @@ export function deriveEffectiveCapabilityBook(
   // Empty tool sets keep the legacy primitive-only behavior for compatibility.
   const selfCompaction =
     primitives.bridge.selfCompaction &&
+    input.profilePolicy?.selfCompaction !== false &&
+    input.profilePolicy?.noExtensions !== true &&
+    input.profilePolicy?.noTools !== true &&
     (effectiveWorkerTools.length === 0 ||
       (effectiveWorkerTools.includes("compact_prepare") &&
         effectiveWorkerTools.includes("compact_commit")));

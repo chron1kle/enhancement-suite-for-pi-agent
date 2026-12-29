@@ -75,12 +75,13 @@ test("<interaction_summary> guidance is localized while protocol markers stay in
   assert.equal(getMessages("zh").offlineSummaryHeader, "[Offline Memory Summary Request]");
 });
 
-test("HANDBOOK_SECTIONS five English titles remain 100% invariant", () => {
+test("HANDBOOK_SECTIONS six English titles remain 100% invariant", () => {
   assert.deepEqual([...HANDBOOK_SECTIONS], [
     "Tacit Conventions",
-    "Active Decisions & Scheduling Overrides",
+    "Active Decisions",
     "Exploration Trail",
     "Open / Suspended Questions",
     "Amended by user",
+    "Scheduling Policy",
   ]);
 });

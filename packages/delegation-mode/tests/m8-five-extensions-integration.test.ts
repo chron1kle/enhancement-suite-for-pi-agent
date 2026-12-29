@@ -813,7 +813,7 @@ test("M8-D5: empty handbook lazy init + before_agent_start protocol injection + 
       );
       const emptyHandbookText = normalTexts[idxHandbook]!;
       assert.equal(emptyHandbookText.includes("\n"), false, "empty handbook notice must be a single line");
-      assert.match(emptyHandbookText, /Empty across all 5 sections/i);
+      assert.match(emptyHandbookText, /Empty across all 6 sections/i);
       assert.match(emptyHandbookText, /action="read"/i);
       // Lazy init still intact after protocol injection + context projection.
       assert.equal(isCompanionInitialized(paths.companionDir), false);

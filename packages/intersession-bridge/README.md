@@ -28,7 +28,8 @@ When a `ModePolicy` plugin mounts a workflow (such as `/delegation`):
 - Controlled boundary tools (`ask_user` / `worker_answer` -> `waiting_ask_tool`; `bg_run` / `bg_status` / `bg_stop` -> `pending_idle`; `compact_prepare` / `compact_commit` + background physical prune).
 - Pluggable `BackendRegistry` (`pi-rpc` and `agy-cli`) with `SouthboundCliPrimitives` -> northbound `EffectiveCapabilityBook` derivation, profile admission, tool filtering, and profile/backend lifecycle immutability.
 - Rooted multi-branch tree ACLs, loopback bearer-authenticated IPC (`node:http`), `[Subtree Topology Status]` request-tail context injection, and child gating via `PI_BRIDGE_POLICY_CONFIG` + `PI_DELEGATION_WORKER_TOOLS`.
-- TUI 3.0 full-screen unified Sessions Tree & session switching (`Ctrl+Alt+O` or `↓` at the input's last line to focus the tree, `↑/↓` move cursor without switching, `Enter` switches view and keeps focus in the tree, `↑` past Row 0 or `Ctrl+Alt+O` returns focus to the currently viewed session's editor), with a pinned 1-line `name [profile]` identity bar adjacent to the input editor, `Ctrl+Alt+M` global Model Mixer, and in-flight `directSteer` with ancestor `[Direct-Steer Memo]` propagation.
+- TUI 3.0 full-screen unified Sessions Tree & session switching (`Ctrl+Alt+O` or `↓` at the input's last line to focus the tree, `↑/↓` move cursor without switching, `Enter` switches view and keeps focus in the tree, `↑` past Row 0 or `Ctrl+Alt+O` returns focus to the currently viewed session's editor), with a pinned 1-line `name [profile]` identity bar adjacent to the input editor, `Shift+Alt+M` global Model Mixer, and in-flight `directSteer` with ancestor `[Direct-Steer Memo]` propagation.
+- M10.15 scheduling policy & fallback ordering: 6-section `[Branch Handbook]` with a 2nd `Active Decisions` partition and an always-hot 6th `Scheduling Policy` partition (agents may edit it cautiously via `/delegation schedule-policy`, the `/handbook` editor, or the Model Mixer); `/delegation schedule-policy` overlay edits the default template or per-worker policy; Model Mixer `Alt+O` dual-tier fallback ordering (per-worker or profile-wide, persisted and rehydrated on reload); Agent Tree `Alt+H` collapses/hides all offline sessions while keeping the header's `offline hidden (N)` count and `Alt+H show` hint visible (online descendants stay visible; a fully offline collapsed tree remains focusable and re-expandable).
 - M10.5b non-resident 3-minute idle auto-suspend (`DEFAULT_LEAF_IDLE_SUSPEND_MS = 180_000`, `leafIdleSuspendMs` config alias, `/freeze` logical clock aware; excludes only `resident: true` and root, with `idle_timeout` separated from permanently blocked nodes in `classifyResumeEligibility`, descendant housekeeping/prune/rotation/error exemptions, and parent-chain transparent wake on `notifyParent()` / `dispatch()`).
 - M10.5b Agents Tree displays all non-discarded workers (`offline(suspended)` rendered as zero-IO single-line folded rows backed by sanitized `lastMessagePreview` <= 120 chars, masked from structural fingerprint jitter, sorted `active/waiting > idle > error > offline(suspended)`).
 - M10.5b main-session Hold-and-Prepend queue (`Alt+Shift+Q` and `/hold [text | pop | clear | list | help]`, idle-only enqueue, works even when delegation mode is off; `Alt+Q` is intentionally NOT registered to avoid colliding with Windows built-in `app.message.dequeue`), branch-persisted via `hold-prepend-queue` custom entries, `aboveEditor` widget (`delegation-hold-queue`), `input`-hook interactive prepend (skipping `/` and `!` and non-interactive sources), and read-only SPI (`hasPendingHoldQueue`, `getHoldQueueCount`, `subscribeHoldQueueChanged`).
@@ -48,11 +49,12 @@ When a `ModePolicy` plugin mounts a workflow (such as `/delegation`):
 /delegation unbind <worker> [discard|suspend]
 /delegation discard <worker...|all>
 /delegation model <worker> [get|list [filter]|<model[:thinking]>]
-# Implemented as an interactive multi-session model mixer overlay; /delegation model or Ctrl+Alt+M opens it directly (Alt+T thinking / Alt+P pin / Alt+R force recover active pi-rpc child).
+# Implemented as an interactive multi-session model mixer overlay; /delegation model or Shift+Alt+M opens it directly (Alt+T thinking / Alt+P pin / Alt+O fallback ordering / Alt+R force recover active pi-rpc child).
 /delegation answer <worker> <answer> [requestId=<id>] [--cancel]
 /delegation direct-steer <worker> <instruction>
 /delegation delete [--confirm]
 /delegation gc [workers...] [discarded|all] [ignore-branches] [keep-files] [keep-tasks] [preview] [force]
+/delegation schedule-policy [worker]
 /delegation freeze [on|off|toggle|status] [staggerSec]
 /delegation unfreeze [staggerSec]
 /delegation stop [soft|force|clear]

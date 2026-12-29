@@ -378,7 +378,9 @@ describe("Online HANDBOOK.md, handbook_update, and /handbook central TUI editor"
     assert.match(first.systemPrompt, /directories and key file paths/i);
     assert.match(first.systemPrompt, /high-frequency.*terms/i);
     assert.match(first.systemPrompt, /tacit reasoning or collaboration habits/i);
-    assert.match(first.systemPrompt, /Active Decisions & Scheduling Overrides/);
+    assert.match(first.systemPrompt, /Active Decisions/);
+    assert.match(first.systemPrompt, /Scheduling Policy/);
+    assert.match(first.systemPrompt, /Six-section capture guide/);
     assert.match(first.systemPrompt, /Exploration Trail/);
     assert.match(first.systemPrompt, /Open \/ Suspended Questions/);
     assert.match(first.systemPrompt, /never call `handbook_update\(\{ action: "read" \}\)` before updating/i);

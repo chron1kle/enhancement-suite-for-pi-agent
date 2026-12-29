@@ -313,6 +313,12 @@ export function createModelSelectabilityPredicate(options: {
       });
       if (isDisabled) return false;
     }
+    // Isolated pure-QA profiles allow unrestricted manual switching in `/delegation model`:
+    // no leaf `*-web` prohibition and no automatic `-web -> -studio` normalization.
+    const profileKey = typeof ctx?.profile === "string" ? ctx.profile.trim().toLowerCase() : "";
+    if (profileKey && options.topology.profiles?.[profileKey]?.isolatedModelChain === true) {
+      return true;
+    }
     return true;
   };
 }
@@ -373,6 +379,14 @@ export interface ProfilePolicySpec {
   branchMemoryEnabled?: boolean;
   /** M10.7 Track 3: enables the three-phase state machine and `#1..#N` substitution main path. */
   contextPhaseControl?: boolean;
+  /** Physical zero-tool mode: empty tool sets, skips governance tool merging, passes `--no-tools` to `pi-rpc`. */
+  noTools?: boolean;
+  /** Physical zero-extension mode: passes `--no-extensions` to `pi-rpc`, disables extension-backed governance env flags. */
+  noExtensions?: boolean;
+  /** Explicit `false` forces `PI_SELF_COMPACTION_DISABLED="1"` and sets `capabilityBook.selfCompaction = false`. */
+  selfCompaction?: boolean;
+  /** Isolated model chain: skips leaf `-web -> -studio` rewriting and refuses silent fallback on default-model failure. */
+  isolatedModelChain?: boolean;
 }
 
 export interface TopologyPolicySpec {
@@ -527,6 +541,7 @@ export interface ModePolicy {
     rule?: { id?: string; match?: unknown; studioHoldSec?: number; onExhausted?: { action?: string; modelCooldownSec?: number } };
     model?: string;
     profile?: string;
+    workerName?: string;
     backend?: string;
     action?: string;
   }): {
@@ -1525,8 +1540,18 @@ export function buildDelegationModePolicy(
       : {}),
     ...(options.modelStrategyOptions?.modelPolicy ?? {}),
   };
+  const isolatedModelChainProfiles = Array.from(
+    new Set([
+      ...Object.entries(mergedTopology.profiles ?? {})
+        .filter(([, spec]) => spec?.isolatedModelChain === true)
+        .map(([name]) => name),
+      ...(mergedModelPolicy.isolatedModelChainProfiles ?? []),
+      ...(options.modelStrategyOptions?.isolatedModelChainProfiles ?? []),
+    ]),
+  );
   const modelStrategyOptions: DelegationModelStrategyOptions = {
     errorHandling: effectiveErrorHandling,
+    isolatedModelChainProfiles,
     ...(disablePiNativeAutoRetry !== undefined
       ? { disablePiNativeAutoRetry }
       : {}),
@@ -1663,11 +1688,27 @@ export function buildDelegationModePolicy(
       getStrategy: () => policy.modelStrategy,
       fallbackPairs: () => policy.errorHandling?.webToStudioPairs,
     }),
-    resolveSystemPrompt: (ctx) =>
-      resolveDelegationSystemPrompt(ctx, {
-        ...(overlaysDir ? { overlaysDir } : {}),
-        configCard: configCardSnapshot,
-      }),
+    resolveSystemPrompt: (ctx) => {
+      const spec = mergedTopology.profiles?.[ctx?.profile?.trim().toLowerCase() ?? ""];
+      return resolveDelegationSystemPrompt(
+        {
+          ...ctx,
+          ...(spec
+            ? {
+                ...(spec.noTools !== undefined ? { noTools: spec.noTools } : {}),
+                ...(spec.noExtensions !== undefined ? { noExtensions: spec.noExtensions } : {}),
+                ...(spec.isolatedModelChain !== undefined
+                  ? { isolatedModelChain: spec.isolatedModelChain }
+                  : {}),
+              }
+            : {}),
+        },
+        {
+          ...(overlaysDir ? { overlaysDir } : {}),
+          configCard: configCardSnapshot,
+        },
+      );
+    },
     errorHandling: effectiveErrorHandling,
     getErrorHandlingConfig: () => {
       const strategy = policy.modelStrategy;
@@ -1718,6 +1759,7 @@ export function buildDelegationModePolicy(
         action: (input.rule?.id === "implicit-degeneration-http200" || Boolean((input.rule?.match as { degeneration?: unknown } | undefined)?.degeneration)) ? "studio_hold_and_recover" : (input.action ?? input.rule?.onExhausted?.action ?? "fallback_and_recover"),
         failedModel: input.model,
         profile: input.profile,
+        workerName: input.workerName,
         backend: input.backend,
         modelCooldownSec: input.rule?.onExhausted?.modelCooldownSec,
         // Bridge SPI passes the full ErrorRule whose progressive hold lives under
@@ -2025,8 +2067,14 @@ function mountFrontstageErrorHandlingGuard(
   // config (that would make overrides unrecoverable on reset/expiry).
   const baseConfig = staticErrorHandlingBase(policyRef.current);
   let lastSignature: string | undefined;
+  let guard: ProxyWebStudioGuard | undefined;
+  const attachHoldProvider = (): void => {
+    if (!guard) return;
+    getStrategy()?.setExternalStudioHoldProvider(() => guard?.getHoldStatus());
+  };
   const refresh = (): void => {
     const strategy = getStrategy();
+    attachHoldProvider();
     const snapshot = loadErrorHandlingLayers({
       base: baseConfig,
       globalPath: globalOverridesPath(),
@@ -2061,7 +2109,7 @@ function mountFrontstageErrorHandlingGuard(
     refresh();
   });
   refresh();
-  const guard = new ProxyWebStudioGuard({
+  guard = new ProxyWebStudioGuard({
     pi: host,
     getConfig: () => getStrategy()?.getErrorHandlingConfig() ?? DEFAULT_ERROR_HANDLING_CONFIG,
     getPreferredWebModel: () => getStrategy()?.getPriorityChain("orchestrator")[0],
@@ -2070,17 +2118,19 @@ function mountFrontstageErrorHandlingGuard(
       if (ui && typeof ui.notify === "function") ui.notify(message, type ?? "info");
     },
   });
+  attachHoldProvider();
   guard.register();
   host.on("session_start", (_event: unknown, ctx: unknown) => {
     refresh();
-    void guard.alignPreferredWebOnSessionStart(ctx);
+    void guard?.alignPreferredWebOnSessionStart(ctx);
   });
   host.on("before_agent_start", () => {
     refresh();
   });
   return () => {
     unsubscribeRefresh();
-    guard.dispose();
+    getStrategy()?.setExternalStudioHoldProvider(undefined);
+    guard?.dispose();
   };
 }
 

@@ -150,7 +150,7 @@ export const enMessages: DelegationMessages = {
       "[Shortcuts]",
       "  /axioms has no standalone shortcut; control-plane shortcuts:",
       "  - ctrl+alt+o: toggle focus between the main input editor and the Sessions Tree",
-      "  - ctrl+alt+m: open the global multi-session Model Mixer (Alt+T thinking / Alt+P pin / Alt+R force recover)",
+      "  - Shift+Alt+M: open the global multi-session Model Mixer (Alt+T thinking / Alt+P pin / Alt+R force recover)",
       "  - alt+shift+q: stage current draft and prepend to the next interaction (undo with /hold pop)",
       "",
       "[Examples]",

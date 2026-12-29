@@ -307,7 +307,7 @@ test("real Pi loadExtensions: repeated loads in the same process (/reload idempo
     const expectedCommands = ["axioms", "delegation", "freeze", "hold", "stop", "unfreeze"];
     assert.deepEqual([...secondReg.commandNames].sort(), expectedCommands);
     assert.equal(secondReg.commandNames.length, expectedCommands.length, "/reload must not duplicate command registrations");
-    assert.deepEqual(secondReg.shortcutKeys, ["ctrl+alt+o", "ctrl+alt+m", "alt+shift+q"]);
+    assert.deepEqual(secondReg.shortcutKeys, ["ctrl+alt+o", "shift+alt+m", "alt+shift+q"]);
     assert.equal(secondReg.shortcuts.has("alt+q"), false, "alt+q must stay unbound to avoid colliding with app.message.dequeue");
     assert.deepEqual([...secondReg.toolNames].sort(), [...EXPECTED_CONTROL_TOOLS].sort());
     for (const cmdName of expectedCommands) {
@@ -319,7 +319,7 @@ test("real Pi loadExtensions: repeated loads in the same process (/reload idempo
     }
     assert.ok(secondReg.commandCompletions?.includes("help"), "command completions must include help");
     assert.equal(typeof secondReg.shortcuts.get("ctrl+alt+o")?.handler, "function");
-    assert.equal(typeof secondReg.shortcuts.get("ctrl+alt+m")?.handler, "function");
+    assert.equal(typeof secondReg.shortcuts.get("shift+alt+m")?.handler, "function");
     assert.equal(typeof secondReg.shortcuts.get("alt+shift+q")?.handler, "function");
 
     // Verify /axioms help | --help | -h emit structured TUI help without throwing.
@@ -345,7 +345,7 @@ test("real Pi loadExtensions: repeated loads in the same process (/reload idempo
     const thirdReg = collectRegistrations(third);
     assert.deepEqual([...thirdReg.commandNames].sort(), expectedCommands);
     assert.equal(thirdReg.commandNames.length, expectedCommands.length, "/reload must not duplicate command registrations");
-    assert.deepEqual(thirdReg.shortcutKeys, ["ctrl+alt+o", "ctrl+alt+m", "alt+shift+q"]);
+    assert.deepEqual(thirdReg.shortcutKeys, ["ctrl+alt+o", "shift+alt+m", "alt+shift+q"]);
     assert.equal(thirdReg.shortcuts.has("alt+q"), false, "alt+q must stay unbound to avoid colliding with app.message.dequeue");
     assert.deepEqual([...thirdReg.toolNames].sort(), [...EXPECTED_CONTROL_TOOLS].sort());
   });

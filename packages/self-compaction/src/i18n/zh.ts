@@ -31,6 +31,16 @@ export const zh: SelfCompactionMessages = {
   outlineRegularItem:
     "- `compact_commit` 返回 `[Self-Compaction Brief]` 后，请立即在同一轮继续执行原任务（不要仅汇报压缩就停下）。",
   workingMemoryWarning: "warning=新输出余量有限",
+  workingMemoryHighWaterZeroHeavy:
+    "note=多条中等历史累积（heavy_outputs=0）；优先=按已结子波次 archiveTasks 或按历史区间整体折叠/替换，勿仅寻找单条重型输出",
+  phaseStatusHighWaterZeroHeavy:
+    "note=高水位且 heavy_outputs=0（多条中等历史累积）；优先=按已结子波次 archiveTasks 或按历史区间整体替换",
+  phaseBacklogPureHighHint: (ctxK) =>
+    `高水位（ctx ~${ctxK}k）且 heavy_outputs=0：属多条中等历史累积而非单条超重输出；优先按已结子波次 archiveTasks 或通过 phase_transition(replacements) 按历史区间整体替换，勿仅寻找单条重型输出`,
+  summarySoftStructure:
+    "软结构（无硬门禁）：① file:line 或命令坐标 ② 硬事实与关键决策 ③ 已证伪路径与根因 ④ 未决项或残余风险；禁止仅写「已完成/已排查」类空泛散文。",
+  archiveTasksSoftStructure:
+    "四要素软结构（无硬门禁）：① artifacts（file:line 或命令坐标）② keyDecisions（硬事实与关键决策）③ 已证伪路径与根因 ④ residualRisks（未决项或残余风险）；禁止仅写「已完成/已排查」类空泛散文。",
   receiptHousekeepingFastPath:
     "- Next: 结单内务整备已完成。工具未被 Stage 2 锁定；请安静结束本轮回到 idle 等待。请勿继续执行旧业务或重复状态汇报。",
   receiptHousekeepingArmed:
@@ -50,6 +60,18 @@ export const zh: SelfCompactionMessages = {
   statusFoldedRanges: "- 已折叠区间：",
   statusEstimatedTotalSaved: (saved, before, after) =>
     `- 预估累计节省 token：~${saved} tok（~${before} -> ~${after} tok）`,
+  breakdownHeader: "- 请求体构成：",
+  breakdownSourceUsage: "usage",
+  breakdownSourceEst: "est.",
+  breakdownCalibratedNote: (deltaTokens) => `已将 +~${deltaTokens} tok 校准并入系统与工具`,
+  breakdownSegmentSystemTools: "系统与工具",
+  breakdownSegmentFolded: "已折叠/已压缩",
+  breakdownSegmentSelectedOrHeavy: "选区/重型载荷",
+  breakdownSegmentSelected: "已选区间",
+  breakdownSegmentNormalHistory: "常规历史",
+  breakdownSegmentActiveTail: "活跃尾部（保护区）",
+  unfoldConfirmed: (count, batchIds) =>
+    `已撤销 ${count} 个 self-compaction 批次：${batchIds.join(", ")}。原始消息已在上下文投影中恢复。`,
   helpText: [
     "Self-Compaction (/self-compact)",
     "查看或撤销当前分支上记录的选择性 self-compaction 折叠。",

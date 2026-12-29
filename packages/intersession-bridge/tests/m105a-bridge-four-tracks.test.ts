@@ -685,7 +685,7 @@ test("Track 2: suppressed root widget stops spinner so fullscreen owns a single 
   }
 });
 
-test("Track 3: STREAMING_SAFE_SUBCOMMANDS allowed during waiting_llm, root mixer shows host_streaming, and ctrl+alt+m works in root + fullscreen", async () => {
+test("Track 3: STREAMING_SAFE_SUBCOMMANDS allowed during waiting_llm, root mixer shows host_streaming, and shift+alt+m works in root + fullscreen", async () => {
   const dir = mkdtempSync(join(tmpdir(), "pi-m105a-t3-"));
   const prevRole = process.env.PI_DELEGATION_ROLE;
   delete process.env.PI_DELEGATION_ROLE;
@@ -729,22 +729,26 @@ test("Track 3: STREAMING_SAFE_SUBCOMMANDS allowed during waiting_llm, root mixer
     h.customCalls[0]!.done();
     await waitForMicrotasks();
 
-    // Root `ctrl+alt+m` shortcut is registered and opens ModelMixerOverlay (with delegation enabled).
-    const shortcut = h.shortcuts.get("ctrl+alt+m");
-    assert.ok(shortcut, "ctrl+alt+m shortcut must be registered");
+    // Root `shift+alt+m` shortcut is registered and opens ModelMixerOverlay (with delegation enabled).
+    const shortcut = h.shortcuts.get("shift+alt+m");
+    assert.ok(shortcut, "shift+alt+m shortcut must be registered");
     h.setIdle(true);
     await shortcut!.handler(h.ctx);
     assert.equal(h.notifications.some((n) => /currently off/i.test(n.msg)), true);
 
-    // Key matcher accepts legacy/CSI-u/modifyOtherKeys ctrl+alt+m and rejects plain m / ctrl+m / alt+m.
-    assert.equal(matchesModelMixerKey("\u001b\r"), true);
-    assert.equal(matchesModelMixerKey("\u001b[109;7u"), true);
-    assert.equal(matchesModelMixerKey("\u001b[27;7;109~"), true);
+    // Key matcher accepts legacy/CSI-u/modifyOtherKeys shift+alt+m and rejects plain m / ctrl+m / alt+m / ctrl+alt+m.
+    assert.equal(matchesModelMixerKey("\u001bM"), true);
+    assert.equal(matchesModelMixerKey("\u001b[109;4u"), true);
+    assert.equal(matchesModelMixerKey("\u001b[109:77;4u"), true);
+    assert.equal(matchesModelMixerKey("\u001b[27;4;109~"), true);
     assert.equal(matchesModelMixerKey("m"), false);
+    assert.equal(matchesModelMixerKey("M"), false);
     assert.equal(matchesModelMixerKey("\r"), false);
     assert.equal(matchesModelMixerKey("\u001bm"), false);
+    assert.equal(matchesModelMixerKey("\u001b[109;7u"), false);
+    assert.equal(matchesModelMixerKey("\u001b[109;3u"), false);
 
-    // Fullscreen handleInput routes ctrl+alt+m to onOpenModelMixer and preserves draft.
+    // Fullscreen handleInput routes shift+alt+m to onOpenModelMixer and preserves draft.
     let mixerOpened = 0;
     const fsComp = createSessionFullscreenComponent(makeFakeTui(), makeTheme(), () => {}, {
       initialTarget: "w-1",
@@ -795,7 +799,7 @@ test("Track 3: STREAMING_SAFE_SUBCOMMANDS allowed during waiting_llm, root mixer
     fsComp.focused = true;
     fsComp.handleInput?.("h");
     fsComp.handleInput?.("i");
-    fsComp.handleInput?.("\u001b[109;7u");
+    fsComp.handleInput?.("\u001b[109;4u");
     assert.equal(mixerOpened, 1);
     assert.match(fsComp.render(90).join("\n"), /hi/);
     fsComp.dispose();

@@ -11,8 +11,20 @@ import {
   type Focusable,
   type TUI,
 } from "@earendil-works/pi-tui";
-import { normalizeLineEndings } from "./handbook-store.ts";
-import { MAX_HANDBOOK_CHARS } from "./types.ts";
+import {
+  extractHandbookMetadata,
+  normalizeLineEndings,
+  projectHandbookForContext,
+} from "./handbook-store.ts";
+import { getMessages, type BuildLocale } from "./i18n/index.ts";
+import type { BranchMemoryMessages } from "./i18n/types.ts";
+import {
+  EXPLORATION_TRAIL_COLD_THRESHOLD,
+  EXPLORATION_TRAIL_SECTION,
+  MAX_HANDBOOK_CHARS,
+  SCHEDULING_POLICY_SECTION,
+  USER_AMENDED_SECTION,
+} from "./types.ts";
 
 export interface HandbookEditorOverlayOptions {
   tui: Pick<TUI, "requestRender"> & { terminal?: { rows?: number; columns?: number } };
@@ -21,6 +33,15 @@ export interface HandbookEditorOverlayOptions {
   maxChars?: number;
   onSave: (text: string) => Promise<void> | void;
   done: (result: string | undefined) => void;
+  /** Explicit UI locale override; defaults to the build locale via getMessages(). */
+  locale?: BuildLocale;
+}
+
+interface EditorBufferStats {
+  explorationTrailChars: number;
+  coldFolded: boolean;
+  hasUserAmended: boolean;
+  userAmendedItemCount: number;
 }
 
 interface GraphemeInfo {
@@ -31,6 +52,18 @@ interface GraphemeInfo {
 }
 
 const graphemeSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+const HEADER_PROGRESS_BAR_CELLS = 10;
+const HEADER_PROGRESS_MIN_CONTENT_WIDTH = 70;
+const FOOTER_HINT_MIN_CONTENT_WIDTH = 72;
+const FOOTER_HELP_CORE = "Ctrl+S Save  ·  Esc Close  ·  Tab +2sp  ·  ↑↓←→ Move";
+const FOOTER_HELP_EXTRA = "  ·  Home/End/PgUp/PgDn";
+const FOOTER_HELP = `${FOOTER_HELP_CORE}${FOOTER_HELP_EXTRA}`;
+const TRAIL_HEADING = `## ${EXPLORATION_TRAIL_SECTION}`;
+const AMENDED_HEADING = `## ${USER_AMENDED_SECTION}`;
+const SCHEDULING_HEADING = `## ${SCHEDULING_POLICY_SECTION}`;
+const P0_TAG = "[P0]";
+const ANSI_RESET = "\x1b[0m";
 
 function splitGraphemes(line: string): GraphemeInfo[] {
   const result: GraphemeInfo[] = [];
@@ -149,6 +182,9 @@ export class HandbookEditorOverlay implements Component, Focusable {
   private readonly maxChars: number;
   private readonly onSave: HandbookEditorOverlayOptions["onSave"];
   private readonly done: HandbookEditorOverlayOptions["done"];
+  private readonly messages: BranchMemoryMessages;
+  private cachedStatsText: string | undefined;
+  private cachedStats: EditorBufferStats | undefined;
 
   private lines: string[];
   private cursorLine = 0;
@@ -172,6 +208,7 @@ export class HandbookEditorOverlay implements Component, Focusable {
     this.maxChars = options.maxChars ?? MAX_HANDBOOK_CHARS;
     this.onSave = options.onSave;
     this.done = options.done;
+    this.messages = getMessages(options.locale);
     this.lines = this.initialNormalized.split("\n");
     if (this.lines.length === 0) {
       this.lines = [""];
@@ -191,7 +228,40 @@ export class HandbookEditorOverlay implements Component, Focusable {
   }
 
   invalidate(): void {
-    // Stateless per-frame formatting; nothing cached externally.
+    // Buffer-derived stats are cached by exact text snapshot; virtual rendering
+    // never mutates `this.lines`, so callers simply re-render after any mutation.
+  }
+
+  private getBufferStats(): EditorBufferStats {
+    const text = this.getText();
+    if (this.cachedStatsText === text && this.cachedStats) {
+      return this.cachedStats;
+    }
+    const projected = projectHandbookForContext(text);
+    const metadata = extractHandbookMetadata(text);
+    const stats: EditorBufferStats = {
+      explorationTrailChars: projected.explorationTrailChars,
+      coldFolded: projected.coldFolded,
+      hasUserAmended: metadata.hasUserAmended,
+      userAmendedItemCount: metadata.userAmendedItemCount,
+    };
+    this.cachedStatsText = text;
+    this.cachedStats = stats;
+    return stats;
+  }
+
+  private charsColor(totalChars: number): "error" | "warning" | "muted" {
+    if (totalChars > this.maxChars) return "error";
+    if (totalChars > Math.floor(this.maxChars * 0.9)) return "warning";
+    return "muted";
+  }
+
+  /** 10-cell compact Unicode quota bar; width is always 10 + 2 brackets + 1 space + percent. */
+  private buildQuotaBar(totalChars: number): string {
+    const ratio = Math.max(0, Math.min(1, totalChars / this.maxChars));
+    const filled = Math.round(ratio * HEADER_PROGRESS_BAR_CELLS);
+    const pct = Math.min(999, Math.floor(ratio * 100));
+    return `[${"▓".repeat(filled)}${"░".repeat(HEADER_PROGRESS_BAR_CELLS - filled)}] ${pct}%`;
   }
 
   private computeViewportRows(): number {
@@ -242,6 +312,17 @@ export class HandbookEditorOverlay implements Component, Focusable {
     const visEnd = visStart + textWidth;
     const graphemes = splitGraphemes(line);
     const marker = this.focused ? CURSOR_MARKER : "";
+    const trimmedLine = line.trim();
+    const isTrailHeading = trimmedLine === TRAIL_HEADING;
+    const isAmendedHeading = trimmedLine === AMENDED_HEADING;
+    const isSchedulingHeading = trimmedLine === SCHEDULING_HEADING;
+
+    const p0Ranges: Array<{ start: number; end: number }> = [];
+    if (line.includes(P0_TAG)) {
+      for (const match of line.matchAll(/\[P0\]/g)) {
+        p0Ranges.push({ start: match.index, end: match.index + P0_TAG.length });
+      }
+    }
 
     let out = "";
     let col = 0;
@@ -267,15 +348,49 @@ export class HandbookEditorOverlay implements Component, Focusable {
 
       if (isCursorLine && g.index === this.cursorCol) {
         out += `${marker}\x1b[7m${g.segment}\x1b[27m`;
+      } else if (isAmendedHeading) {
+        out += `${safeThemeFg(this.theme, "warning", g.segment)}${ANSI_RESET}`;
+      } else if (p0Ranges.some((r) => g.index >= r.start && g.index < r.end)) {
+        out += `${safeThemeFg(this.theme, "success", g.segment)}${ANSI_RESET}`;
       } else {
         out += g.segment;
       }
     }
 
+    const totalLineWidth = graphemes.reduce((sum, g) => sum + g.width, 0);
+    let contentEndCol = totalLineWidth;
+
     if (isCursorLine && this.cursorCol >= line.length) {
-      const eolCol = col;
+      const eolCol = totalLineWidth;
       if (eolCol >= visStart && eolCol < visEnd) {
         out += `${marker}\x1b[7m \x1b[27m`;
+        contentEndCol += 1;
+      }
+    }
+
+    // Read-only virtual heading suffix: never written into `this.lines` or `getText()`.
+    let virtualSuffix: { text: string; color: "dim" | "warning" } | undefined;
+    if (isTrailHeading) {
+      const chars = this.getBufferStats().explorationTrailChars;
+      const cold = chars > EXPLORATION_TRAIL_COLD_THRESHOLD;
+      virtualSuffix = {
+        text: cold ? this.messages.editorTrailCold(chars) : this.messages.editorTrailHot(chars),
+        color: "dim",
+      };
+    } else if (isAmendedHeading) {
+      virtualSuffix = { text: this.messages.editorProtectedLock, color: "warning" };
+    } else if (isSchedulingHeading) {
+      virtualSuffix = { text: this.messages.editorSchedulingCaution, color: "warning" };
+    }
+
+    if (virtualSuffix && contentEndCol >= visStart && contentEndCol < visEnd) {
+      const remaining = visEnd - contentEndCol;
+      const suffix = `  ${virtualSuffix.text}`;
+      const styledSuffix = `${safeThemeFg(this.theme, virtualSuffix.color, suffix)}${ANSI_RESET}`;
+      if (visibleWidth(suffix) <= remaining) {
+        out += styledSuffix;
+      } else if (remaining >= 3) {
+        out += truncateToWidth(styledSuffix, remaining, "", false);
       }
     }
 
@@ -292,16 +407,17 @@ export class HandbookEditorOverlay implements Component, Focusable {
     const leftPart = `${titlePart}${dirtyBadge}`;
 
     const charsRaw = `chars: ${totalChars}/${this.maxChars}`;
-    const charsStyled =
-      totalChars > this.maxChars
-        ? safeThemeFg(this.theme, "error", charsRaw)
-        : totalChars > Math.floor(this.maxChars * 0.9)
-          ? safeThemeFg(this.theme, "warning", charsRaw)
-          : safeThemeFg(this.theme, "muted", charsRaw);
+    const color = this.charsColor(totalChars);
     const posPart = safeThemeFg(this.theme, "dim", `Ln ${lineNum}, Col ${colNum}`);
-    const rightPart = `${posPart}  ${charsStyled}`;
+    const plainRight = `${posPart}  ${safeThemeFg(this.theme, color, charsRaw)}`;
+    const barRight =
+      contentWidth >= HEADER_PROGRESS_MIN_CONTENT_WIDTH
+        ? `${posPart}  ${safeThemeFg(this.theme, color, `${charsRaw} ${this.buildQuotaBar(totalChars)}`)}`
+        : undefined;
 
     const leftWidth = visibleWidth(leftPart);
+    const rightPart =
+      barRight && leftWidth + 2 + visibleWidth(barRight) <= contentWidth ? barRight : plainRight;
     const rightWidth = visibleWidth(rightPart);
 
     if (leftWidth + 2 + rightWidth <= contentWidth) {
@@ -337,9 +453,22 @@ export class HandbookEditorOverlay implements Component, Focusable {
         true,
       );
     }
-    const help =
-      "Ctrl+S Save  ·  Esc Close  ·  Tab +2sp  ·  ↑↓←→ Move  ·  Home/End/PgUp/PgDn";
-    return truncateToWidth(safeThemeFg(this.theme, "muted", help), contentWidth, "", true);
+    const helpCore = safeThemeFg(this.theme, "muted", FOOTER_HELP_CORE);
+    const helpFull = safeThemeFg(this.theme, "muted", FOOTER_HELP);
+    const hint = safeThemeFg(this.theme, "dim", this.messages.editorFooterHint);
+
+    if (contentWidth >= FOOTER_HINT_MIN_CONTENT_WIDTH) {
+      const fullWidth = visibleWidth(helpFull) + 2 + visibleWidth(hint);
+      const coreWidth = visibleWidth(helpCore) + 2 + visibleWidth(hint);
+      if (fullWidth <= contentWidth) {
+        return `${helpFull}${" ".repeat(contentWidth - fullWidth)}${hint}`;
+      }
+      if (coreWidth <= contentWidth) {
+        return `${helpCore}${" ".repeat(contentWidth - coreWidth)}${hint}`;
+      }
+    }
+
+    return truncateToWidth(helpFull, contentWidth, "", true);
   }
 
   render(width: number): string[] {

@@ -348,6 +348,9 @@ export class ModelPriorityManager implements ModelStrategyProvider {
   private readonly evaluateTurnSettlementFn?: ModelPriorityOptions["evaluateTurnSettlement"];
   private readonly extraFallbackModels?: readonly string[] | Record<string, readonly string[]>;
   private readonly profileChains = new Map<string, string[]>();
+  private readonly baselineProfileChains = new Map<string, string[]>();
+  private readonly workerFallbackOverrides = new Map<string, string[]>();
+  private readonly profileFallbackOverrides = new Map<string, string[]>();
   private readonly defaultChain: string[];
   private readonly legacyFallbackChain: string[];
   private readonly cooldowns = new Map<string, ModelCooldownEntry>();
@@ -364,6 +367,71 @@ export class ModelPriorityManager implements ModelStrategyProvider {
     for (const [key, entry] of this.cooldowns.entries()) {
       this.cooldowns.set(key, { ...entry, cooldownUntil: entry.cooldownUntil + deltaMs });
     }
+  }
+
+  setWorkerFallbackOverride(workerName: string, models?: readonly string[]): void {
+    const key = workerName.trim().toLowerCase();
+    if (!key) return;
+    const cleaned = (models ?? []).map((m) => m.trim()).filter(Boolean);
+    if (cleaned.length === 0) {
+      this.workerFallbackOverrides.delete(key);
+      return;
+    }
+    this.workerFallbackOverrides.set(key, cleaned);
+  }
+
+  getWorkerFallbackOverride(workerName: string): string[] | undefined {
+    const key = workerName.trim().toLowerCase();
+    if (!key) return undefined;
+    const found = this.workerFallbackOverrides.get(key);
+    return found ? [...found] : undefined;
+  }
+
+  clearWorkerFallbackOverride(workerName?: string): void {
+    if (!workerName?.trim()) {
+      this.workerFallbackOverrides.clear();
+      return;
+    }
+    this.workerFallbackOverrides.delete(workerName.trim().toLowerCase());
+  }
+
+  setProfileFallbackChain(profile: string, models?: readonly string[]): void {
+    const key = profile.trim().toLowerCase();
+    if (!key) return;
+    const cleaned = (models ?? []).map((m) => m.trim()).filter(Boolean);
+    if (cleaned.length === 0) {
+      this.profileFallbackOverrides.delete(key);
+      // M10.15 U3-A P0-2: clearing an override restores the configured baseline chain.
+      const baseline = this.baselineProfileChains.get(key);
+      if (baseline) this.profileChains.set(key, [...baseline]);
+      else this.profileChains.delete(key);
+      return;
+    }
+    this.profileFallbackOverrides.set(key, cleaned);
+    this.profileChains.set(key, cleaned);
+  }
+
+  clearProfileFallbackChains(): void {
+    for (const key of [...this.profileChains.keys()]) {
+      this.setProfileFallbackChain(key, undefined);
+    }
+    this.profileFallbackOverrides.clear();
+  }
+
+  getProfileFallbackChain(profile: string): string[] | undefined {
+    const key = profile.trim().toLowerCase();
+    if (!key) return undefined;
+    const chain = this.profileChains.get(key);
+    return chain ? [...chain] : undefined;
+  }
+
+  getEffectiveFallbackChain(profile?: string, workerName?: string): string[] {
+    const workerKey = workerName?.trim().toLowerCase();
+    if (workerKey) {
+      const workerOverride = this.workerFallbackOverrides.get(workerKey);
+      if (workerOverride && workerOverride.length > 0) return [...workerOverride];
+    }
+    return this.getPriorityChain(profile);
   }
 
   constructor(options: ModelPriorityOptions = {}) {
@@ -395,6 +463,9 @@ export class ModelPriorityManager implements ModelStrategyProvider {
         }
       }
       const firstConfiguredChain = this.profileChains.values().next().value as string[] | undefined;
+      for (const [key, chain] of this.profileChains.entries()) {
+        this.baselineProfileChains.set(key, [...chain]);
+      }
       this.defaultChain = options.defaultChain?.length
         ? dedupeModels(options.defaultChain, this.normalizeModelId)
         : firstConfiguredChain
@@ -585,7 +656,14 @@ export class ModelPriorityManager implements ModelStrategyProvider {
     profile?: string,
     catalog?: readonly ModelCatalogEntry[],
     currentModel?: string,
+    workerName?: string,
   ): string[] {
+    // M10.15 U3-A P2-3: a per-worker fallback override wins over the profile chain.
+    const workerKey = workerName?.trim().toLowerCase();
+    const workerOverride = workerKey ? this.workerFallbackOverrides.get(workerKey) : undefined;
+    if (workerOverride && workerOverride.length > 0) {
+      return this.resolveChainInCatalog(workerOverride, catalog);
+    }
     const profileChain = this.getPriorityChain(profile);
     const inProfile = this.resolveChainInCatalog(profileChain, catalog);
 
@@ -762,7 +840,7 @@ export class ModelPriorityManager implements ModelStrategyProvider {
     const now = this.now();
     this.pruneExpiredCooldowns(now);
 
-    const chain = this.resolveEffectiveChain(context.profile, context.catalog, model);
+    const chain = this.resolveEffectiveChain(context.profile, context.catalog, model, context.workerName);
     const inChainIdx = chain.findIndex((m) => this.match(m, model));
     const isExtraFallback =
       !this.hasLegacyOverride && this.isExtraFallbackModel(model, context.profile);
@@ -850,7 +928,7 @@ export class ModelPriorityManager implements ModelStrategyProvider {
     this.pruneExpiredCooldowns(now);
 
     const candidateChains: string[][] = [
-      this.resolveEffectiveChain(context.profile, context.catalog, fromModel),
+      this.resolveEffectiveChain(context.profile, context.catalog, fromModel, context.workerName),
     ];
     if (!context.profile?.trim()) {
       // Without an explicit profile, also check profile-specific & legacy chains so
@@ -966,7 +1044,7 @@ export class ModelPriorityManager implements ModelStrategyProvider {
    */
   shouldRecoverToPreferred(
     binding: Pick<WorkerBinding, "model" | "preferredModel" | "fallbackFrom" | "pinnedModel"> &
-      Partial<Pick<WorkerBinding, "profile" | "backend">>,
+      Partial<Pick<WorkerBinding, "profile" | "backend" | "name">>,
     catalog?: readonly ModelCatalogEntry[],
   ): string | undefined {
     if (!isPiRpcBackendId(binding.backend)) return undefined;
@@ -980,6 +1058,7 @@ export class ModelPriorityManager implements ModelStrategyProvider {
       binding.profile,
       catalog,
       binding.model ?? binding.preferredModel ?? binding.fallbackFrom,
+      binding.name,
     );
 
     // Handle temporary fallback from an explicit non-chain model.
@@ -1031,9 +1110,58 @@ export class PassThroughModelStrategy implements ModelStrategyProvider {
   readonly cooldownMs = 0;
   readonly preferredModel = "";
   readonly fallbackModel = "";
+  private readonly workerFallbackOverrides = new Map<string, string[]>();
+  private readonly profileFallbackOverrides = new Map<string, string[]>();
 
-  getPriorityChain(): string[] {
-    return [];
+  getPriorityChain(profile?: string): string[] {
+    const key = profile?.trim().toLowerCase();
+    if (!key) return [];
+    return [...(this.profileFallbackOverrides.get(key) ?? [])];
+  }
+
+  setWorkerFallbackOverride(workerName: string, models?: readonly string[]): void {
+    const key = workerName.trim().toLowerCase();
+    if (!key) return;
+    const cleaned = (models ?? []).map((m) => m.trim()).filter(Boolean);
+    if (cleaned.length === 0) this.workerFallbackOverrides.delete(key);
+    else this.workerFallbackOverrides.set(key, cleaned);
+  }
+
+  getWorkerFallbackOverride(workerName: string): string[] | undefined {
+    const found = this.workerFallbackOverrides.get(workerName.trim().toLowerCase());
+    return found ? [...found] : undefined;
+  }
+
+  clearWorkerFallbackOverride(workerName?: string): void {
+    if (!workerName?.trim()) this.workerFallbackOverrides.clear();
+    else this.workerFallbackOverrides.delete(workerName.trim().toLowerCase());
+  }
+
+  setProfileFallbackChain(profile: string, models?: readonly string[]): void {
+    const key = profile.trim().toLowerCase();
+    if (!key) return;
+    const cleaned = (models ?? []).map((m) => m.trim()).filter(Boolean);
+    if (cleaned.length === 0) this.profileFallbackOverrides.delete(key);
+    else this.profileFallbackOverrides.set(key, cleaned);
+  }
+
+  getProfileFallbackChain(profile: string): string[] | undefined {
+    const found = this.profileFallbackOverrides.get(profile.trim().toLowerCase());
+    return found ? [...found] : undefined;
+  }
+
+  clearProfileFallbackChains(): void {
+    this.profileFallbackOverrides.clear();
+  }
+
+  getEffectiveFallbackChain(profile?: string, workerName?: string): string[] {
+    const workerKey = workerName?.trim().toLowerCase();
+    if (workerKey) {
+      const workerOverride = this.workerFallbackOverrides.get(workerKey);
+      if (workerOverride && workerOverride.length > 0) return [...workerOverride];
+    }
+    const profileKey = profile?.trim().toLowerCase();
+    return profileKey ? [...(this.profileFallbackOverrides.get(profileKey) ?? [])] : [];
   }
 
   getProfileChains(): Record<string, string[]> {

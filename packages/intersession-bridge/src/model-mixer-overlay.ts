@@ -11,6 +11,12 @@ import type { ModelSelectabilityContext } from "./spi.ts";
 import type { WorkerThinkingLevel } from "./types.ts";
 import { THINKING_LEVEL_ORDER } from "./model-priority.ts";
 import { getMessages } from "./i18n/index.ts";
+import {
+  createConfirmModalState,
+  handleConfirmModalInput,
+  renderConfirmModalLines,
+  type ConfirmModalState,
+} from "./confirm-modal.ts";
 
 /**
  * Global multi-session model mixer (M10.1 /delegation model).
@@ -23,7 +29,7 @@ import { getMessages } from "./i18n/index.ts";
  * Kitty / xterm modifyOtherKeys encodings, without ever matching the bare
  * printable letter (which must remain available for type-to-filter).
  */
-function matchesMixerAltKey(data: string, letter: "t" | "p" | "r"): boolean {
+function matchesMixerAltKey(data: string, letter: "t" | "p" | "r" | "s" | "o"): boolean {
   if (matchesKey(data, `alt+${letter}`)) return true;
   const upper = letter.toUpperCase();
   if (data === `\u001b${upper}`) return true;
@@ -48,6 +54,146 @@ function matchesMixerAltKey(data: string, letter: "t" | "p" | "r"): boolean {
   return false;
 }
 
+const MIXER_LOCK_MASK = 64 | 128;
+
+/**
+ * Strict Alt+Shift+<letter> matcher (never accepts plain Alt+<lower> like `\x1bs`).
+ * Handles legacy ESC+uppercase, Kitty CSI-u and xterm modifyOtherKeys.
+ */
+export function matchesMixerAltShiftLetter(data: string, letter: string): boolean {
+  const lower = letter.toLowerCase();
+  const upper = lower.toUpperCase();
+  if (data === `\u001b${upper}`) return true;
+  const code = lower.charCodeAt(0);
+  const upperCode = upper.charCodeAt(0);
+  const csiU = /^\u001b\[(\d+)(?::\d+)?(?::\d+)?;(\d+)(?::\d+)?u$/.exec(data);
+  if (csiU) {
+    const cp = Number(csiU[1]);
+    const modBits = (Number(csiU[2]) - 1) & ~MIXER_LOCK_MASK;
+    if (modBits === (1 | 2) && (cp === code || cp === upperCode)) return true;
+  }
+  const modifyOtherKeys = /^\u001b\[27;(\d+);(\d+)~$/.exec(data);
+  if (modifyOtherKeys) {
+    const modBits = (Number(modifyOtherKeys[1]) - 1) & ~MIXER_LOCK_MASK;
+    const cp = Number(modifyOtherKeys[2]);
+    if (modBits === (1 | 2) && (cp === code || cp === upperCode)) return true;
+  }
+  return false;
+}
+
+/** Ctrl+S (0x13, CSI-u ctrl, modifyOtherKeys ctrl). */
+export function matchesMixerCtrlS(data: string): boolean {
+  if (data === "\u0013") return true;
+  const csiU = /^\u001b\[(\d+)(?::\d+)?(?::\d+)?;(\d+)(?::\d+)?u$/.exec(data);
+  if (csiU) {
+    const cp = Number(csiU[1]);
+    const modBits = (Number(csiU[2]) - 1) & ~MIXER_LOCK_MASK;
+    if (modBits === 4 && (cp === 115 || cp === 83)) return true;
+  }
+  const modifyOtherKeys = /^\u001b\[27;(\d+);(\d+)~$/.exec(data);
+  if (modifyOtherKeys) {
+    const modBits = (Number(modifyOtherKeys[1]) - 1) & ~MIXER_LOCK_MASK;
+    const cp = Number(modifyOtherKeys[2]);
+    if (modBits === 4 && (cp === 115 || cp === 83)) return true;
+  }
+  return false;
+}
+
+/** Ctrl+Shift+S (CSI-u ctrl+shift, modifyOtherKeys ctrl+shift). */
+export function matchesMixerCtrlShiftS(data: string): boolean {
+  const csiU = /^\u001b\[(\d+)(?::\d+)?(?::\d+)?;(\d+)(?::\d+)?u$/.exec(data);
+  if (csiU) {
+    const cp = Number(csiU[1]);
+    const modBits = (Number(csiU[2]) - 1) & ~MIXER_LOCK_MASK;
+    if (modBits === (4 | 1) && (cp === 115 || cp === 83)) return true;
+  }
+  const modifyOtherKeys = /^\u001b\[27;(\d+);(\d+)~$/.exec(data);
+  if (modifyOtherKeys) {
+    const modBits = (Number(modifyOtherKeys[1]) - 1) & ~MIXER_LOCK_MASK;
+    const cp = Number(modifyOtherKeys[2]);
+    if (modBits === (4 | 1) && (cp === 115 || cp === 83)) return true;
+  }
+  return false;
+}
+
+/** Shift+Alt+M matcher for closing the mixer with unsaved-change confirmation. */
+export function matchesMixerShiftAltM(data: string): boolean {
+  if (data === "\u001bM") return true;
+  const csiU = /^\u001b\[(\d+)(?::\d+)?(?::\d+)?;(\d+)(?::\d+)?u$/.exec(data);
+  if (csiU) {
+    const cp = Number(csiU[1]);
+    const modBits = (Number(csiU[2]) - 1) & ~MIXER_LOCK_MASK;
+    if (modBits === (1 | 2) && (cp === 77 || cp === 109)) return true;
+  }
+  const modifyOtherKeys = /^\u001b\[27;(\d+);(\d+)~$/.exec(data);
+  if (modifyOtherKeys) {
+    const modBits = (Number(modifyOtherKeys[1]) - 1) & ~MIXER_LOCK_MASK;
+    const cp = Number(modifyOtherKeys[2]);
+    if (modBits === (1 | 2) && (cp === 77 || cp === 109)) return true;
+  }
+  return false;
+}
+
+/** Fallback order algorithm state: model id -> positive sequence number. */
+export interface FallbackOrderState {
+  assignments: Record<string, number>;
+}
+
+export function createFallbackOrderState(initialModels: readonly string[]): FallbackOrderState {
+  const assignments: Record<string, number> = {};
+  let next = 1;
+  for (const raw of initialModels) {
+    const id = raw.trim();
+    if (!id || assignments[id] !== undefined) continue;
+    assignments[id] = next;
+    next += 1;
+  }
+  return { assignments };
+}
+
+export function cloneFallbackOrderState(state: FallbackOrderState): FallbackOrderState {
+  return { assignments: { ...state.assignments } };
+}
+
+export function getFallbackOrderSequence(
+  state: FallbackOrderState,
+  modelId: string,
+): number | undefined {
+  return state.assignments[modelId.trim()];
+}
+
+export function toggleFallbackOrderModel(
+  state: FallbackOrderState,
+  modelId: string,
+): FallbackOrderState {
+  const id = modelId.trim();
+  const assignments = { ...state.assignments };
+  if (!id) return { assignments };
+  if (assignments[id] !== undefined) {
+    delete assignments[id];
+    return { assignments };
+  }
+  const used = new Set<number>(Object.values(assignments));
+  let seq = 1;
+  while (used.has(seq)) seq += 1;
+  assignments[id] = seq;
+  return { assignments };
+}
+
+/** Compact selected models sorted by ascending sequence number. */
+export function compactFallbackOrder(state: FallbackOrderState): string[] {
+  return Object.entries(state.assignments)
+    .sort((a, b) => a[1] - b[1])
+    .map(([id]) => id);
+}
+
+export function isFallbackOrderDirty(
+  current: FallbackOrderState,
+  baseline: FallbackOrderState,
+): boolean {
+  return compactFallbackOrder(current).join("\n") !== compactFallbackOrder(baseline).join("\n");
+}
+
 export type MixerStatus =
   | "host_idle"
   | "host_streaming"
@@ -66,6 +212,7 @@ export interface MixerSession {
   backend: string;
   model?: string;
   thinkingLevel?: WorkerThinkingLevel;
+  pinnedThinkingLevel?: WorkerThinkingLevel;
   status: MixerStatus;
   depth: number;
   isRoot: boolean;
@@ -82,6 +229,9 @@ export interface MixerModelOption {
   supportReasoning?: boolean;
   supportedThinkingLevels?: readonly WorkerThinkingLevel[];
   maxThinkingLevel?: WorkerThinkingLevel;
+  defaultThinkingLevel?: WorkerThinkingLevel;
+  tags?: readonly string[];
+  studioHoldRemainingMs?: number;
 }
 
 export interface ModelMixerData {
@@ -95,6 +245,10 @@ export interface ModelMixerData {
   cooldownByModel?: Record<string, number>;
   /** Generic policy selectability SPI. */
   isModelSelectable?: (ctx: ModelSelectabilityContext) => boolean;
+  /** Effective fallback chains keyed by profile. */
+  fallbackChains?: Record<string, readonly string[]>;
+  /** Per-worker fallback override chains keyed by worker name. */
+  workerFallbackChains?: Record<string, readonly string[]>;
 }
 
 export interface ModelMixerApplyRequest {
@@ -119,6 +273,20 @@ export interface ModelMixerOverlayOptions {
   theme: Theme;
   getData: () => ModelMixerData;
   apply: (request: ModelMixerApplyRequest) => Promise<ModelMixerApplyResult>;
+  /** Immediate persistence callback for Alt+P pin toggle. */
+  onTogglePin?: (request: {
+    sessionName: string;
+    pin: boolean;
+  }) => Promise<ModelMixerApplyResult>;
+  /** Persist dual-tier fallback order (worker instance or entire profile). */
+  onSaveFallback?: (request: {
+    sessionName: string;
+    profile: string;
+    models: string[];
+    scope: "worker" | "profile";
+  }) => Promise<ModelMixerApplyResult>;
+  /** Read-only lease guard. */
+  canWrite?: () => boolean;
   done: () => void;
 }
 
@@ -279,11 +447,178 @@ export interface ModelMixerRenderState {
   pin: boolean;
   statusMessage: string;
   busy: boolean;
+  fallbackMode?: boolean;
+  fallbackAssignments?: Record<string, number>;
+  fallbackDirty?: boolean;
 }
 
 export interface ModelMixerRenderOptions {
   theme: Theme;
   maxVisibleModels?: number;
+}
+
+/**
+ * Pad or truncate a single table cell to an exact display column width using
+ * `truncateToWidth` / `visibleWidth` so CJK, Emoji and ANSI sequences stay aligned.
+ */
+export function padCell(
+  text: string,
+  colWidth: number,
+  align: "left" | "right" = "left",
+): string {
+  if (colWidth <= 0) return "";
+  const clean = text.replace(/[\r\n]+/g, " ");
+  const fitted = truncateToWidth(clean, colWidth, "", false);
+  const pad = Math.max(0, colWidth - visibleWidth(fitted));
+  return align === "right" ? `${" ".repeat(pad)}${fitted}` : `${fitted}${" ".repeat(pad)}`;
+}
+
+function modelSupportsReasoning(model: MixerModelOption): boolean {
+  return (
+    model.reasoning === true ||
+    model.supportReasoning === true ||
+    Boolean(model.supportedThinkingLevels?.length) ||
+    Boolean(model.maxThinkingLevel)
+  );
+}
+
+function formatThinkingCell(
+  model: MixerModelOption,
+  session: MixerSession,
+  isCurrent: boolean,
+  isHighlighted: boolean,
+  pendingThinking: "Auto" | WorkerThinkingLevel,
+  withPrefix: boolean,
+  colWidth: number,
+  theme: Theme,
+): string {
+  const supports = modelSupportsReasoning(model);
+  let rawLevel: string;
+  let color: "accent" | "success" | "dim" | "muted";
+  if (isHighlighted && pendingThinking !== "Auto") {
+    rawLevel = pendingThinking;
+    color = "accent";
+  } else if (isCurrent) {
+    rawLevel =
+      session.pinnedThinkingLevel ??
+      session.thinkingLevel ??
+      model.defaultThinkingLevel ??
+      (supports ? "auto" : "off");
+    color = "success";
+  } else if (!supports) {
+    rawLevel = "off";
+    color = "dim";
+  } else if (model.defaultThinkingLevel) {
+    rawLevel = model.defaultThinkingLevel;
+    color = "muted";
+  } else {
+    rawLevel = "auto";
+    color = "dim";
+  }
+  const label = withPrefix
+    ? rawLevel.length <= 6
+      ? `think: ${rawLevel}`
+      : `think:${rawLevel}`
+    : rawLevel;
+  return padCell(theme.fg(color, label), colWidth, "left");
+}
+
+function normalizeMixerTags(tags?: readonly string[]): string[] {
+  if (!Array.isArray(tags) || tags.length === 0) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const tag of tags) {
+    if (typeof tag !== "string") continue;
+    const clean = tag.trim();
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(clean);
+  }
+  return out;
+}
+
+function formatStateFlagsCell(
+  model: MixerModelOption,
+  session: MixerSession,
+  isCurrent: boolean,
+  isHighlighted: boolean,
+  pendingPin: boolean,
+  cooldownMs: number,
+  inUse: number,
+  foldUsageIntoState: boolean,
+  colWidth: number,
+  theme: Theme,
+): string {
+  const studioHoldMs =
+    typeof model.studioHoldRemainingMs === "number" &&
+    Number.isFinite(model.studioHoldRemainingMs) &&
+    model.studioHoldRemainingMs > 0
+      ? model.studioHoldRemainingMs
+      : 0;
+  const isPinnedEffective =
+    (isCurrent && session.pinnedModel === true) ||
+    (isHighlighted && pendingPin && !session.isRoot && session.backend !== "agy-cli");
+
+  let base: string;
+  let baseColor: "warning" | "accent" | "success" | "muted";
+  if (cooldownMs > 0) {
+    base = `cd:${Math.ceil(cooldownMs / 1000)}s`;
+    baseColor = "warning";
+  } else if (studioHoldMs > 0) {
+    base = `studio:${Math.ceil(studioHoldMs / 1000)}s`;
+    baseColor = "warning";
+  } else if (isPinnedEffective) {
+    base = "[PIN] ready";
+    baseColor = isCurrent ? "success" : "accent";
+  } else {
+    base = "ready";
+    baseColor = "muted";
+  }
+
+  const tags = normalizeMixerTags(model.tags).filter((tag) => {
+    const lower = tag.toLowerCase();
+    if (base.startsWith("studio:") && lower === "studio") return false;
+    return true;
+  });
+
+  if (foldUsageIntoState && inUse > 0) {
+    const usageTag = `[in-use: ${inUse}]`;
+    let plainText: string;
+    if (visibleWidth(`${base} ${usageTag}`) <= colWidth) {
+      plainText = `${base} ${usageTag}`;
+    } else if (base === "ready" && visibleWidth(usageTag) <= colWidth) {
+      plainText = usageTag;
+    } else if (base.startsWith("[PIN]") && visibleWidth(`[PIN] ${usageTag}`) <= colWidth) {
+      plainText = `[PIN] ${usageTag}`;
+    } else if (visibleWidth(`${base} [${inUse}]`) <= colWidth) {
+      plainText = `${base} [${inUse}]`;
+    } else {
+      plainText = base;
+    }
+    const basePart = plainText.startsWith(base) ? base : plainText.startsWith("[PIN]") ? "[PIN]" : "";
+    const styled =
+      basePart && plainText.startsWith(basePart)
+        ? `${theme.fg(baseColor, basePart)}${theme.fg("muted", plainText.slice(basePart.length))}`
+        : theme.fg("muted", plainText);
+    return padCell(styled, colWidth, "left");
+  }
+
+  let usedWidth = visibleWidth(base);
+  const appended: string[] = [];
+  for (const tag of tags) {
+    const tagWidth = visibleWidth(tag);
+    if (usedWidth + 1 + tagWidth <= colWidth) {
+      appended.push(tag);
+      usedWidth += 1 + tagWidth;
+    }
+  }
+  const styled =
+    appended.length > 0
+      ? `${theme.fg(baseColor, base)}${theme.fg("dim", ` ${appended.join(" ")}`)}`
+      : theme.fg(baseColor, base);
+  return padCell(styled, colWidth, "left");
 }
 
 /** Build a four-sided Unicode framed view where every row has identical visibleWidth. */
@@ -294,15 +629,14 @@ export function renderModelMixerLines(
 ): string[] {
   const { theme } = options;
   if (width <= 4) return [" ".repeat(Math.max(0, width))];
+  const msgs = getMessages().mixer;
   const inner = width - 2;
   const contentWidth = width - 4;
   const corner = (left: string, right: string) => theme.fg("borderAccent", `${left}${"─".repeat(inner)}${right}`);
   const frame = (raw: string): string => {
     // Sanitize CR/LF so multi-line status or error strings never break the 4-side border.
     const text = raw.replace(/[\r\n]+/g, " ");
-    const fitted = truncateToWidth(text, contentWidth, "", true);
-    const pad = Math.max(0, contentWidth - visibleWidth(fitted));
-    return `${theme.fg("borderAccent", "│")} ${fitted}${" ".repeat(pad)} ${theme.fg("borderAccent", "│")}`;
+    return `${theme.fg("borderAccent", "│")} ${padCell(text, contentWidth, "left")} ${theme.fg("borderAccent", "│")}`;
   };
   const rows: string[] = [corner("╭", "╮")];
   const session = state.data.sessions.find((s) => s.name === state.selectedSession)
@@ -315,6 +649,7 @@ export function renderModelMixerLines(
     return rows;
   }
 
+  const totalModels = filterMixerModels(state.data, session, "").length;
   const filtered = filterMixerModels(state.data, session, state.query);
   const counts = computeMixerInUseCounts(state.data.sessions);
 
@@ -327,7 +662,10 @@ export function renderModelMixerLines(
       : theme.fg("muted", label);
   });
   const strip = (s: string) => s.replace(/\u001b\[[0-9;]*m/g, "");
-  const maxTabWidth = Math.max(8, contentWidth - 4);
+  const showTabHint = contentWidth >= 72;
+  const tabHintText = showTabHint ? msgs.tabHint : "";
+  const reservedTabHint = showTabHint ? visibleWidth(tabHintText) + 2 : 0;
+  const maxTabWidth = Math.max(8, contentWidth - 4 - reservedTabHint);
   const selectedIndex = Math.max(
     0,
     tabSessions.findIndex((s) => s.name === state.selectedSession),
@@ -363,7 +701,12 @@ export function renderModelMixerLines(
       : theme.fg("dim", "›");
     tabText = truncateToWidth(`${left} ${focused} ${right}`, maxTabWidth, "", true);
   }
-  rows.push(frame(tabText));
+  if (showTabHint) {
+    const gap = Math.max(1, contentWidth - visibleWidth(tabText) - visibleWidth(tabHintText));
+    rows.push(frame(`${tabText}${" ".repeat(gap)}${theme.fg("dim", tabHintText)}`));
+  } else {
+    rows.push(frame(tabText));
+  }
   rows.push(corner("├", "┤"));
 
   const pinText = session.isRoot || session.backend === "agy-cli"
@@ -374,17 +717,61 @@ export function renderModelMixerLines(
   const agyNote = session.backend === "agy-cli"
     ? theme.fg("warning", " · running switch: next_turn")
     : "";
+  // Row index 3 preserves the session summary line (`Pin:` / `Thinking:`).
+  const fallbackMode = state.fallbackMode === true;
+  const fallbackAssignments = state.fallbackAssignments ?? {};
+  const fallbackDirty = state.fallbackDirty === true;
+  const fallbackHeader = fallbackMode
+    ? ` · ${theme.fg("accent", msgs.fallbackTitle)}${fallbackDirty ? theme.fg("warning", ` · ${msgs.fallbackUnsaved}`) : ""}`
+    : "";
   const header = [
     theme.bold(theme.fg("toolTitle", "Model Mixer")),
     theme.fg("muted", ` ${session.name} [${session.profile}/${session.backend}]`),
     agyNote,
     ` · ${pinText}`,
     ` · Thinking: ${state.thinking}`,
-    state.query ? theme.fg("accent", ` · filter: ${state.query}`) : "",
+    fallbackHeader,
   ].join("");
   rows.push(frame(header));
-  rows.push(frame(theme.fg("dim", getMessages().mixer.shortcutHint)));
+  // Dedicated filter box row directly beneath the session summary.
+  const filterLine = state.query
+    ? theme.fg("accent", msgs.filterActive(state.query, filtered.length, totalModels))
+    : theme.fg("dim", msgs.filterEmpty(totalModels));
+  rows.push(frame(filterLine));
   rows.push(corner("├", "┤"));
+
+  // Three-tier responsive layout based on contentWidth:
+  //   Tier 1 (>= 90): PRI(4) MODEL(flex) THINKING(13) STATE/FLAGS(18) USAGE(11) + header
+  //   Tier 2 (72..89): PRI(4) MODEL(flex) THINKING(8) STATE/FLAGS(17, folds in-use>0) + header
+  //   Tier 3 (< 72): compact single-line mode, no table header
+  const layoutTier: 1 | 2 | 3 = contentWidth >= 90 ? 1 : contentWidth >= 72 ? 2 : 3;
+  const priWidth = 4;
+  const thinkingWidth = layoutTier === 1 ? 13 : 8;
+  const stateWidth = layoutTier === 1 ? 18 : 17;
+  const usageWidth = 11;
+  const modelColWidth =
+    layoutTier === 1
+      ? Math.max(12, contentWidth - (priWidth + thinkingWidth + stateWidth + usageWidth + 4))
+      : Math.max(12, contentWidth - (priWidth + thinkingWidth + stateWidth + 3));
+
+  if (layoutTier === 1) {
+    const headerRow = [
+      padCell(theme.fg("dim", msgs.columns.pri), priWidth, "left"),
+      padCell(theme.fg("dim", msgs.columns.model), modelColWidth, "left"),
+      padCell(theme.fg("dim", msgs.columns.thinking), thinkingWidth, "left"),
+      padCell(theme.fg("dim", msgs.columns.state), stateWidth, "left"),
+      padCell(theme.fg("dim", msgs.columns.usage), usageWidth, "right"),
+    ].join(" ");
+    rows.push(frame(headerRow));
+  } else if (layoutTier === 2) {
+    const headerRow = [
+      padCell(theme.fg("dim", msgs.columns.pri), priWidth, "left"),
+      padCell(theme.fg("dim", msgs.columns.model), modelColWidth, "left"),
+      padCell(theme.fg("dim", msgs.columns.thinking), thinkingWidth, "left"),
+      padCell(theme.fg("dim", msgs.columns.state), stateWidth, "left"),
+    ].join(" ");
+    rows.push(frame(headerRow));
+  }
 
   const maxVisibleModels = Math.max(1, options.maxVisibleModels ?? 14);
   const modelOffset = Math.max(
@@ -403,26 +790,113 @@ export function renderModelMixerLines(
         continue;
       }
       const isCurrent = session.model?.trim().toLowerCase() === model.id.trim().toLowerCase();
+      const isHighlighted = idx === cursor;
       const rank = getMixerPriorityRank(state.data, session, model);
+      const fallbackSeq = fallbackMode ? fallbackAssignments[model.id.trim()] : undefined;
+      const fallbackChecked = fallbackMode && fallbackSeq !== undefined;
       const cooldownMs = getMixerCooldownRemainingMs(state.data, model);
+      const studioHoldMs =
+        typeof model.studioHoldRemainingMs === "number" &&
+        Number.isFinite(model.studioHoldRemainingMs) &&
+        model.studioHoldRemainingMs > 0
+          ? model.studioHoldRemainingMs
+          : 0;
       const inUse = counts.get(model.id.trim().toLowerCase()) ?? 0;
-      const suffix = [
-        rank ? theme.fg("dim", ` #${rank}`) : "",
-        cooldownMs > 0 ? theme.fg("warning", ` cd:${Math.ceil(cooldownMs / 1000)}s`) : "",
-        theme.fg("muted", ` [in-use: ${inUse}]`),
-      ].join("");
-      const idBudget = Math.max(6, contentWidth - 2 - visibleWidth(suffix));
-      const parts = [
-        idx === cursor ? theme.fg("accent", "❯") : " ",
-        isCurrent ? theme.fg("success", "*") : " ",
-        theme.fg(isCurrent ? "success" : "toolTitle", truncateToWidth(model.id, idBudget, "", true)),
-        suffix,
-      ];
-      rows.push(frame(parts.join("")));
+
+      if (layoutTier === 3) {
+        const suffix = [
+          fallbackMode
+            ? theme.fg(fallbackChecked ? "success" : "dim", fallbackChecked ? ` #${fallbackSeq}` : " ·")
+            : rank
+              ? theme.fg("dim", ` #${rank}`)
+              : "",
+          cooldownMs > 0
+            ? theme.fg("warning", ` cd:${Math.ceil(cooldownMs / 1000)}s`)
+            : studioHoldMs > 0
+              ? theme.fg("warning", ` studio:${Math.ceil(studioHoldMs / 1000)}s`)
+              : "",
+          theme.fg("muted", ` [in-use: ${inUse}]`),
+        ].join("");
+        const idBudget = Math.max(6, contentWidth - 2 - visibleWidth(suffix));
+        const parts = [
+          isHighlighted ? theme.fg("accent", "❯") : " ",
+          fallbackMode ? (fallbackChecked ? theme.fg("success", "[x]") : theme.fg("dim", "[ ]")) : isCurrent ? theme.fg("success", "*") : " ",
+          theme.fg(isCurrent ? "success" : "toolTitle", truncateToWidth(model.id, idBudget, "", true)),
+          suffix,
+        ];
+        rows.push(frame(parts.join("")));
+        continue;
+      }
+
+      const priCell = padCell(
+        fallbackMode
+          ? fallbackChecked
+            ? theme.fg("success", `#${fallbackSeq}`)
+            : theme.fg("dim", "·")
+          : rank
+            ? theme.fg("dim", `#${rank}`)
+            : "",
+        priWidth,
+        "left",
+      );
+      const markerPrefix = `${isHighlighted ? theme.fg("accent", "❯") : " "}${
+        fallbackMode
+          ? fallbackChecked
+            ? theme.fg("success", "[x]")
+            : theme.fg("dim", "[ ]")
+          : isCurrent
+            ? theme.fg("success", "*")
+            : " "
+      }`;
+      const idBudget = Math.max(4, modelColWidth - 2);
+      const modelCell = padCell(
+        `${markerPrefix}${theme.fg(isCurrent ? "success" : "toolTitle", truncateToWidth(model.id, idBudget, "", true))}`,
+        modelColWidth,
+        "left",
+      );
+      const thinkingCell = formatThinkingCell(
+        model,
+        session,
+        isCurrent,
+        isHighlighted,
+        state.thinking,
+        layoutTier === 1,
+        thinkingWidth,
+        theme,
+      );
+      const stateCell = formatStateFlagsCell(
+        model,
+        session,
+        isCurrent,
+        isHighlighted,
+        state.pin,
+        cooldownMs,
+        inUse,
+        layoutTier === 2,
+        stateWidth,
+        theme,
+      );
+      if (layoutTier === 1) {
+        const usageCell = padCell(
+          theme.fg(inUse > 0 ? "accent" : "muted", `[in-use: ${inUse}]`),
+          usageWidth,
+          "right",
+        );
+        rows.push(frame(`${priCell} ${modelCell} ${thinkingCell} ${stateCell} ${usageCell}`));
+      } else {
+        rows.push(frame(`${priCell} ${modelCell} ${thinkingCell} ${stateCell}`));
+      }
     }
   }
   rows.push(corner("├", "┤"));
-  rows.push(frame(state.busy ? theme.fg("warning", "Applying…") : state.statusMessage));
+  rows.push(frame(theme.fg("dim", fallbackMode ? msgs.fallbackHint : msgs.shortcutHint)));
+  // Keep statusMessage at rows.at(-2) directly above the bottom border.
+  const statusText = state.busy
+    ? theme.fg("warning", "Applying…")
+    : fallbackDirty && state.statusMessage
+      ? `${state.statusMessage} · ${msgs.fallbackUnsaved}`
+      : state.statusMessage || (fallbackDirty ? msgs.fallbackUnsaved : "");
+  rows.push(frame(statusText));
   rows.push(corner("╰", "╯"));
   return rows;
 }
@@ -446,6 +920,12 @@ export class ModelMixerOverlay implements Component, Focusable {
   private disposed = false;
   private doneCalled = false;
   private _focused = false;
+  private fallbackMode = false;
+  private fallbackOrder: FallbackOrderState = { assignments: {} };
+  private fallbackBaseline: FallbackOrderState = { assignments: {} };
+  private confirmModal: ConfirmModalState | undefined;
+  private pendingConfirmAction: "exitFallback" | "close" | "switchTab" | "saveProfile" | undefined;
+  private pendingSwitchDelta: -1 | 1 = 1;
 
   constructor(private readonly options: ModelMixerOverlayOptions) {
     this.data = options.getData();
@@ -498,8 +978,179 @@ export class ModelMixerOverlay implements Component, Focusable {
     }
   }
 
+  private getEffectiveFallbackChain(session = this.currentSession()): string[] {
+    if (!session) return [];
+    const workerChain = this.data.workerFallbackChains?.[session.name];
+    if (workerChain && workerChain.length > 0) return [...workerChain];
+    const profileChain =
+      this.data.fallbackChains?.[session.profile] ??
+      this.data.priorityChains?.[session.profile] ??
+      [];
+    return [...profileChain];
+  }
+
+  private isFallbackDirty(): boolean {
+    return isFallbackOrderDirty(this.fallbackOrder, this.fallbackBaseline);
+  }
+
+  private enterFallbackMode(): void {
+    const session = this.currentSession();
+    if (!session) return;
+    const chain = this.getEffectiveFallbackChain(session);
+    this.fallbackOrder = createFallbackOrderState(chain);
+    this.fallbackBaseline = createFallbackOrderState(chain);
+    this.fallbackMode = true;
+    this.statusMessage = `${getMessages().mixer.fallbackTitle}: ${chain.length}`;
+    this.invalidate();
+  }
+
+  private exitFallbackMode(): void {
+    this.fallbackMode = false;
+    this.fallbackOrder = { assignments: {} };
+    this.fallbackBaseline = { assignments: {} };
+    this.statusMessage = "";
+    this.invalidate();
+  }
+
+  private requestClose(): void {
+    if (this.busy) return;
+    if (this.fallbackMode && this.isFallbackDirty()) {
+      const msgs = getMessages().mixer;
+      this.confirmModal = createConfirmModalState(
+        msgs.fallbackConfirmTitle,
+        `${msgs.fallbackUnsaved}. ${msgs.fallbackConfirmSummary}`,
+      );
+      this.pendingConfirmAction = "close";
+      this.invalidate();
+      return;
+    }
+    this.finish();
+  }
+
+  private requestSwitchTab(delta: -1 | 1): void {
+    if (this.busy) return;
+    if (this.fallbackMode && this.isFallbackDirty()) {
+      const msgs = getMessages().mixer;
+      this.confirmModal = createConfirmModalState(
+        msgs.fallbackConfirmTitle,
+        `${msgs.fallbackUnsaved}. ${msgs.fallbackConfirmSummary}`,
+      );
+      this.pendingConfirmAction = "switchTab";
+      this.pendingSwitchDelta = delta;
+      this.invalidate();
+      return;
+    }
+    this.switchTab(delta);
+  }
+
+  private requestExitFallback(): void {
+    if (this.isFallbackDirty()) {
+      const msgs = getMessages().mixer;
+      this.confirmModal = createConfirmModalState(
+        msgs.fallbackConfirmTitle,
+        `${msgs.fallbackUnsaved}. ${msgs.fallbackConfirmSummary}`,
+      );
+      this.pendingConfirmAction = "exitFallback";
+      this.invalidate();
+      return;
+    }
+    this.exitFallbackMode();
+  }
+
+  private requestProfileOverwrite(): void {
+    if (this.options.canWrite && !this.options.canWrite()) {
+      this.statusMessage = getMessages().mixer.readOnly;
+      this.invalidate();
+      return;
+    }
+    const msgs = getMessages().mixer;
+    this.confirmModal = createConfirmModalState(
+      msgs.fallbackConfirmTitle,
+      msgs.fallbackConfirmSummary,
+    );
+    this.pendingConfirmAction = "saveProfile";
+    this.invalidate();
+  }
+
+  private async saveFallback(scope: "worker" | "profile"): Promise<void> {
+    if (this.busy) return;
+    const session = this.currentSession();
+    if (!session) return;
+    if (this.options.canWrite && !this.options.canWrite()) {
+      this.statusMessage = getMessages().mixer.readOnly;
+      this.invalidate();
+      return;
+    }
+    const compacted = compactFallbackOrder(this.fallbackOrder);
+    if (!this.options.onSaveFallback) {
+      this.fallbackBaseline = cloneFallbackOrderState(this.fallbackOrder);
+      this.statusMessage = scope === "worker"
+        ? getMessages().mixer.fallbackSavedWorker(session.name)
+        : getMessages().mixer.fallbackSavedProfile(session.profile);
+      this.invalidate();
+      return;
+    }
+    this.busy = true;
+    this.invalidate();
+    let result: ModelMixerApplyResult;
+    try {
+      result = await this.options.onSaveFallback({
+        sessionName: session.name,
+        profile: session.profile,
+        models: compacted,
+        scope,
+      });
+    } catch (error) {
+      result = { ok: false, message: error instanceof Error ? error.message : String(error) };
+    }
+    this.busy = false;
+    this.data = this.options.getData();
+    if (result.ok) {
+      this.fallbackBaseline = cloneFallbackOrderState(this.fallbackOrder);
+      this.statusMessage = scope === "worker"
+        ? getMessages().mixer.fallbackSavedWorker(session.name)
+        : getMessages().mixer.fallbackSavedProfile(session.profile);
+    } else {
+      this.statusMessage = result.message;
+    }
+    this.invalidate();
+  }
+
+  private handleConfirmModalInput(data: string): void {
+    if (!this.confirmModal) return;
+    const outcome = handleConfirmModalInput(data, this.confirmModal);
+    if (outcome === "cancel") {
+      this.confirmModal = undefined;
+      this.pendingConfirmAction = undefined;
+      this.invalidate();
+      return;
+    }
+    if (outcome === "confirm") {
+      const action = this.pendingConfirmAction;
+      this.confirmModal = undefined;
+      this.pendingConfirmAction = undefined;
+      if (action === "exitFallback") {
+        this.exitFallbackMode();
+      } else if (action === "close") {
+        this.finish();
+      } else if (action === "switchTab") {
+        this.fallbackMode = false;
+        this.fallbackOrder = { assignments: {} };
+        this.fallbackBaseline = { assignments: {} };
+        this.switchTab(this.pendingSwitchDelta);
+      } else if (action === "saveProfile") {
+        void this.saveFallback("profile");
+      }
+      return;
+    }
+    this.invalidate();
+  }
+
   private switchTab(delta: -1 | 1): void {
     if (this.busy) return;
+    this.fallbackMode = false;
+    this.fallbackOrder = { assignments: {} };
+    this.fallbackBaseline = { assignments: {} };
     const sessions = this.data.sessions.filter(isOnlineMixerSession);
     if (sessions.length === 0) return;
     const idx = sessions.findIndex((s) => s.name === this.selectedSession);
@@ -595,23 +1246,46 @@ export class ModelMixerOverlay implements Component, Focusable {
   }
 
   handleInput(data: string): void {
+    if (this.confirmModal) {
+      this.handleConfirmModalInput(data);
+      return;
+    }
     if (data === "\u001b" || matchesKey(data, "escape")) {
-      this.finish();
+      this.requestClose();
       return;
     }
     // Ignore SGR / X10 mouse frames and other non-arrow escape sequences.
     if (/^\u001b\[[<>]?[0-9;?]*[mM]/.test(data)) return;
+    if (matchesMixerShiftAltM(data)) {
+      this.requestClose();
+      return;
+    }
     if (matchesKey(data, "left") || data === "\u001b[D") {
-      this.switchTab(-1);
+      this.requestSwitchTab(-1);
       return;
     }
     if (matchesKey(data, "right") || data === "\u001b[C") {
-      this.switchTab(1);
+      this.requestSwitchTab(1);
       return;
     }
     if (data === "\t" || data === "\u001b[Z") {
-      this.switchTab(data === "\u001b[Z" ? -1 : 1);
+      this.requestSwitchTab(data === "\u001b[Z" ? -1 : 1);
       return;
+    }
+    if (matchesMixerAltKey(data, "o")) {
+      if (this.fallbackMode) this.requestExitFallback();
+      else this.enterFallbackMode();
+      return;
+    }
+    if (this.fallbackMode) {
+      if (matchesMixerCtrlShiftS(data) || matchesMixerAltShiftLetter(data, "s")) {
+        this.requestProfileOverwrite();
+        return;
+      }
+      if (matchesMixerCtrlS(data) || matchesMixerAltKey(data, "s")) {
+        void this.saveFallback("worker");
+        return;
+      }
     }
     if (matchesKey(data, "up") || data === "\u001b[A") {
       this.modelCursor = Math.max(0, this.modelCursor - 1);
@@ -632,14 +1306,43 @@ export class ModelMixerOverlay implements Component, Focusable {
       return;
     }
     if (matchesMixerAltKey(data, "p")) {
-      // Alt+P: toggle pin (M10.10 1A)
+      // Alt+P: toggle pin and persist immediately (M10.15 U1-C).
       const session = this.currentSession();
       if (!session || session.isRoot || session.backend === "agy-cli") {
         this.statusMessage = getMessages().mixer.pinNa;
-      } else {
-        this.pin = !this.pin;
-        this.statusMessage = `Pin: ${this.pin ? "ON" : "OFF"}`;
+        this.invalidate();
+        return;
       }
+      if (this.options.canWrite && !this.options.canWrite()) {
+        this.statusMessage = getMessages().mixer.readOnly;
+        this.invalidate();
+        return;
+      }
+      const nextPin = !this.pin;
+      if (this.options.onTogglePin) {
+        this.busy = true;
+        this.invalidate();
+        void this.options
+          .onTogglePin({ sessionName: session.name, pin: nextPin })
+          .then((result) => {
+            this.busy = false;
+            this.data = this.options.getData();
+            const current = this.currentSession();
+            this.pin = current ? Boolean(current.pinnedModel) : nextPin;
+            this.statusMessage = result.ok
+              ? getMessages().mixer.pinSaved(this.pin)
+              : result.message;
+            this.invalidate();
+          })
+          .catch((error) => {
+            this.busy = false;
+            this.statusMessage = error instanceof Error ? error.message : String(error);
+            this.invalidate();
+          });
+        return;
+      }
+      this.pin = nextPin;
+      this.statusMessage = `Pin: ${this.pin ? "ON" : "OFF"}`;
       this.invalidate();
       return;
     }
@@ -648,8 +1351,37 @@ export class ModelMixerOverlay implements Component, Focusable {
       void this.forceRecover();
       return;
     }
-    if (data === "\r" || data === "\n") {
+    if (data === "\r" || data === "\n" || matchesKey(data, "enter") || matchesKey(data, "return")) {
+      if (this.fallbackMode) {
+        // M10.15 U3-A P2-4: read-only sessions warn early before editing the fallback order.
+        if (this.options.canWrite && !this.options.canWrite()) {
+          this.statusMessage = getMessages().mixer.readOnly;
+          this.invalidate();
+          return;
+        }
+        const model = this.highlightedModel();
+        if (model) {
+          this.fallbackOrder = toggleFallbackOrderModel(this.fallbackOrder, model.id);
+          this.statusMessage = `${getMessages().mixer.fallbackTitle}: ${compactFallbackOrder(this.fallbackOrder).length}`;
+          this.invalidate();
+        }
+        return;
+      }
       void this.applySelected();
+      return;
+    }
+    if (this.fallbackMode && data === " ") {
+      if (this.options.canWrite && !this.options.canWrite()) {
+        this.statusMessage = getMessages().mixer.readOnly;
+        this.invalidate();
+        return;
+      }
+      const model = this.highlightedModel();
+      if (model) {
+        this.fallbackOrder = toggleFallbackOrderModel(this.fallbackOrder, model.id);
+        this.statusMessage = `${getMessages().mixer.fallbackTitle}: ${compactFallbackOrder(this.fallbackOrder).length}`;
+        this.invalidate();
+      }
       return;
     }
     if (data === "\u0015") {
@@ -676,10 +1408,14 @@ export class ModelMixerOverlay implements Component, Focusable {
   }
 
   render(width: number): string[] {
+    if (this.confirmModal) {
+      return renderConfirmModalLines(this.confirmModal, width, this.options.theme);
+    }
     const termRows = (this.options.tui as { terminal?: { rows?: number } }).terminal?.rows;
+    const chromeRows = width - 4 >= 72 ? 11 : 10;
     const maxVisibleModels =
       typeof termRows === "number" && Number.isFinite(termRows) && termRows > 0
-        ? Math.max(1, Math.min(14, Math.floor(termRows) - 10))
+        ? Math.max(1, Math.min(14, Math.floor(termRows) - chromeRows))
         : 14;
     return renderModelMixerLines(
       {
@@ -693,6 +1429,9 @@ export class ModelMixerOverlay implements Component, Focusable {
         pin: this.pin,
         statusMessage: this.statusMessage,
         busy: this.busy,
+        fallbackMode: this.fallbackMode,
+        fallbackAssignments: this.fallbackOrder.assignments,
+        fallbackDirty: this.fallbackMode && this.isFallbackDirty(),
       },
       width,
       { theme: this.options.theme, maxVisibleModels },

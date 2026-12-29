@@ -801,7 +801,8 @@ describe("pi-self-compaction-extension", () => {
     h.sm.appendMessage(makeUser("Continue heavy task", 3001));
     const highCtx = await h.runContext();
     const highTail = getMessageText(highCtx[highCtx.length - 1]);
-    assert.match(highTail, /^\[Working Memory\] ctx=~275k\/1000k \(27\.5%\) \| unfolded=6 \(tasks=3\) \| heavy_outputs=0 \(~0k tok\) \| folds=0$/);
+    assert.match(highTail, /^\[Working Memory\] ctx=~275k\/1000k \(27\.5%\) \| unfolded=6 \(tasks=3\) \| heavy_outputs=0 \(~0k tok\) \| folds=0 \| /);
+    assert.ok(highTail.endsWith(getMessages().workingMemoryHighWaterZeroHeavy));
     assert.doesNotMatch(highTail, /warning=|consider|compact|Elevated|建议|请/i);
 
     // While armed (Stage 2), [Session Tree Outline] is shown instead of [Working Memory]
@@ -816,7 +817,7 @@ describe("pi-self-compaction-extension", () => {
     });
     const afterFoldCtx = await h.runContext();
     const afterFoldTail = getMessageText(afterFoldCtx[afterFoldCtx.length - 1]);
-    assert.match(afterFoldTail, /\[Working Memory\].*\| unfolded=4 \(tasks=2\) \| heavy_outputs=0 \(~0k tok\) \| folds=1$/);
+    assert.match(afterFoldTail, /\[Working Memory\].*\| unfolded=4 \(tasks=2\) \| heavy_outputs=0 \(~0k tok\) \| folds=1/);
 
     const serializedEntries = JSON.stringify(h.sm.getEntries());
     assert.equal(serializedEntries.includes("[Working Memory]"), false);

@@ -1955,6 +1955,7 @@ export default function enhancedTreeExtension(pi: ExtensionAPI): void {
           selectedCursorId,
           initialFilter,
           computePseudoCompactMarkers(pendingRecords, activeBranchEntries),
+          ctx.model?.contextWindow,
         );
 
         selector.onCopy = async (text) => {

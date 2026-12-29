@@ -129,6 +129,25 @@ export class ProxyWebStudioGuard {
     return this.recurrence;
   }
 
+  /** Read-only snapshot of any active frontstage `-web -> -studio` hold. */
+  getHoldStatus(): {
+    active: boolean;
+    remainingMs: number;
+    studioModel?: string;
+    preferredWebModel?: string;
+  } {
+    const remainingMs = this.holdRemainingMs;
+    const active = remainingMs > 0;
+    return {
+      active,
+      remainingMs,
+      ...(active && this.holdStudioModel ? { studioModel: this.holdStudioModel } : {}),
+      ...(active && this.preferredWebDuringHold
+        ? { preferredWebModel: this.preferredWebDuringHold }
+        : {}),
+    };
+  }
+
   setEnabled(enabled: boolean): void {
     this.enabled = Boolean(enabled);
   }
